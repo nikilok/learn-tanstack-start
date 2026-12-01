@@ -42,7 +42,7 @@ import {
 import { MAX_QUESTION_CHARS } from '../lib/ask/eligibility';
 import { askOutcome } from '../lib/ask/outcome';
 import { applyPlan } from '../lib/ask/overlay';
-import { isSector, placeSector } from '../lib/ask/sector';
+import { companiesToRank, isSector, placeSector } from '../lib/ask/sector';
 import { networkKey, siteKey } from '../lib/ask/subjects.server';
 import { isTrancheOffset, nextTrancheOffset } from '../lib/ask/tranches';
 import { loggedVerdict } from '../lib/device/browser-check.server';
@@ -225,7 +225,8 @@ const planSearch = createServerFn({ method: 'POST' })
             ),
             apiKey,
             { execute: (statement) => db.execute(statement) },
-            { prefer: sectorPreference(sector) },
+            // The first slice also judges the trade's registered companies.
+            { prefer: sectorPreference(sector), asked: planned },
           );
           used += ranking.inputTokens;
         } catch (error) {
@@ -236,7 +237,7 @@ const planSearch = createServerFn({ method: 'POST' })
       console.log(
         `[ask] keys=${Object.keys(planned.filters).join(',') || 'none'} name=${planned.plan.namesCompany.toFixed(2)} beyond=${planned.plan.beyondFilters.toFixed(2)} ms=${planned.ms} tokens=${planned.reading.inputTokens}` +
           (ranking
-            ? ` span=yes sector=${sector ?? 'none'} shortlisted=${ranking.shortlist.length} ranked=${ranking.ranked.length} matched=${ranking.matched} rerank_ms=${ranking.ms} rerank_tokens=${ranking.inputTokens} requests=${ranking.requests}`
+            ? ` span=yes sector=${sector ?? 'none'} shortlisted=${ranking.shortlist.length} trades=${ranking.trades.map((trade) => trade.trade).join('+') || 'none'} registered=${ranking.registered.length} ranked=${ranking.ranked.length} matched=${ranking.matched} rerank_ms=${ranking.ms} rerank_tokens=${ranking.inputTokens} requests=${ranking.requests}`
             : rankingFailed
               ? ' span=failed'
               : ' span=no') +
@@ -246,7 +247,7 @@ const planSearch = createServerFn({ method: 'POST' })
       );
       // Nothing to rank leaves the sector the filter it was (lib/ask/sector):
       // a failed rerank lists under it, an empty shortlist answers unmatched.
-      const placed = placeSector(sector, ranking?.shortlist.length ?? 0);
+      const placed = placeSector(sector, companiesToRank(ranking));
       if (placed.filter !== null) filters.sicSection = placed.filter;
       // What the plan answers with (lib/ask/outcome): a span judged that
       // kept nothing is the answer, filters or not.

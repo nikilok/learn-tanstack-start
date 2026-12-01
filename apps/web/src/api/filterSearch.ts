@@ -1,4 +1,4 @@
-import { companiesHouseProfiles, hmrcCompanyMapping, sicCodes } from '@ss/db';
+import { sicCodes } from '@ss/db';
 import {
   listingOrder,
   orderAsked,
@@ -10,6 +10,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db.server';
 import { mayAsk } from '../lib/ask/access.server';
 import { rankedIds } from '../lib/ask/ranked-ids';
+import { LISTING_GROUP, LISTING_JOINS } from '../lib/search/listing-sql';
 import { buildNameTermSql } from '../lib/search/prev-name';
 import { rankedRestriction } from '../lib/search/ranked';
 import { buildFilterConditions } from '../lib/search/sql';
@@ -155,14 +156,13 @@ async function runFilteredSearch(
            c.date_of_creation AS "incorporatedOn",
            (SELECT sc.description FROM ${sicCodes} sc WHERE sc.code = c.sic_codes[1]) AS "sicPrimary"
     FROM ${name.source}
-    LEFT JOIN ${hmrcCompanyMapping} m ON m.organisation_name = h.organisation_name
-    LEFT JOIN ${companiesHouseProfiles} c ON c.company_number = m.company_number
+    ${LISTING_JOINS}
     ${name.prevJoin}
     ${where}
     -- One card per URL, matching searchHmrc: grouping per organisation_name
     -- left a company's case-variant register rows as separate, identical
     -- cards that all open the same page (314 slugs) in browse mode only.
-    GROUP BY h.name_slug, c.company_number
+    ${LISTING_GROUP}
     ORDER BY ${orderBy}
     LIMIT ${PAGE_SIZE + 1} OFFSET ${safeOffset}
   `);

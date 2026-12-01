@@ -7,11 +7,13 @@ import {
   rankSpan,
   TOWN_ROSTER_SQL,
   type TownRoster,
+  TRADES,
 } from '@nikilok/thoth-engine';
 import {
   canonicalSearchParams,
   filtersToSearchParams,
   parseSearchFilters,
+  type SearchUrlParams,
 } from '@ss/search-filters';
 import { createServerFn } from '@tanstack/react-start';
 import { getRequest } from '@tanstack/react-start/server';
@@ -44,11 +46,18 @@ import { askOutcome } from '../lib/ask/outcome';
 import { applyPlan } from '../lib/ask/overlay';
 import { companiesToRank, isSector, placeSector } from '../lib/ask/sector';
 import { networkKey, siteKey } from '../lib/ask/subjects.server';
+import {
+  type AskTrade,
+  askTrade,
+  TRADE_LISTING_MAX,
+  tradeListingParams,
+} from '../lib/ask/trade';
 import { isTrancheOffset, nextTrancheOffset } from '../lib/ask/tranches';
 import { loggedVerdict } from '../lib/device/browser-check.server';
 import { deviceKey, TOKEN_MAX_LENGTH } from '../lib/device/rpc-input';
 import { isListed } from '../lib/device/suspended.server';
 import { issueToken, tokenMatches } from '../lib/device/token.server';
+import { listingCountSql } from '../lib/search/listing-sql';
 import { buildFilterConditions, sectorCondition } from '../lib/search/sql';
 import { describeError } from '../lib/server-fn-errors';
 import { expireOwnerHint } from '../owner.server';
@@ -70,6 +79,36 @@ function towns(): Promise<TownRoster> {
     })),
   );
   return roster();
+}
+
+/** The listing of the trade a question named, counted under the question's filters (lib/ask/trade): null when there is none to link to, or it could not be counted, which costs the answer its link and nothing else. */
+async function tradeListing(
+  picks: RankingResult['trades'],
+  base: SearchUrlParams,
+  filters: SearchUrlParams,
+): Promise<AskTrade | null> {
+  if (!picks.length) return null;
+  const params = tradeListingParams(
+    base,
+    filters,
+    picks.flatMap((pick) => pick.codes),
+  );
+  try {
+    const counted = await db.execute(
+      listingCountSql(
+        buildFilterConditions(parseSearchFilters(params).filters),
+        TRADE_LISTING_MAX + 1,
+      ),
+    );
+    return askTrade(
+      picks.flatMap((pick) => TRADES[pick.section]?.[pick.trade]?.label ?? []),
+      Number(counted.rows[0]?.n ?? 0),
+      params,
+    );
+  } catch (error) {
+    console.error(failureLine('[ask] trade listing failed', error));
+    return null;
+  }
 }
 
 /** Runs one statement of the ask's usage total. */
@@ -261,6 +300,9 @@ const planSearch = createServerFn({ method: 'POST' })
           ? { ranked: ranking.ranked, shortlisted: ranking.shortlist.length }
           : null,
         failed: rankingFailed,
+        trade: ranking
+          ? await tradeListing(ranking.trades, data.base, filters)
+          : null,
       });
     } catch (error) {
       console.error(failureLine('[ask] failed', error));

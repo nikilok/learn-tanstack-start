@@ -5,6 +5,7 @@
 import type { SearchUrlParams } from '@ss/search-filters';
 
 import { laterCooldown, toldCooldown } from './cooldown';
+import type { AskTrade } from './trade';
 
 /** Why a plan is empty when it is, as the engine reports it: the wire contract, restated here so the browser never depends on the engine's types. */
 export type EmptyReason = 'none' | 'name' | 'beyond' | 'unmatched';
@@ -23,13 +24,14 @@ export type AskCooldown = { status: 'cooldown'; until: number };
 /** The mint's answer: a token, or none, with the time a device waiting out a cooldown may ask again. */
 export type AskMintResponse = { token: string | null; cooldown?: number };
 
-/** planSearch's answer: the plan (with pathway B's ranking when the text said what the organisations do), or a refusal of what was presented, or a device told to wait, or a failure to answer. */
+/** planSearch's answer: the plan (with pathway B's ranking when the text said what the organisations do, and the registered trade it named when that has a listing to link to), or a refusal of what was presented, or a device told to wait, or a failure to answer. */
 export type AskPlanResponse =
   | {
       status: 'ok';
       filters: SearchUrlParams;
       reason: EmptyReason;
       ranking: AskRanking | null;
+      trade?: AskTrade;
     }
   | { status: 'denied' }
   | AskCooldown

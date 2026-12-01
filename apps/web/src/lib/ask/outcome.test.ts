@@ -94,4 +94,38 @@ describe('askOutcome', () => {
       ranking: null,
     });
   });
+
+  test('"show me companies that make guns": a judged span’s answer carries the trade it named, whether it kept companies or none; an answer that judged nothing carries none', () => {
+    const trade = {
+      label: 'Manufacture of weapons and ammunition',
+      more: 0,
+      count: 5,
+      params: { sic: '25400' },
+    };
+    expect(
+      askOutcome({
+        ...base,
+        slice: { ranked: ['00000001'], shortlisted: 63 },
+        trade,
+      }),
+    ).toMatchObject({ ranking: { tranches: [['00000001']] }, trade });
+    expect(
+      askOutcome({ ...base, slice: { ranked: [], shortlisted: 63 }, trade }),
+    ).toEqual({
+      status: 'ok',
+      filters: {},
+      reason: 'unmatched',
+      ranking: null,
+      trade,
+    });
+    expect(
+      askOutcome({ ...base, slice: null, failed: true, trade }),
+    ).not.toHaveProperty('trade');
+    expect(
+      askOutcome({ ...base, span: null, slice: null, trade }),
+    ).not.toHaveProperty('trade');
+    expect(
+      askOutcome({ ...base, slice: { ranked: ['00000001'], shortlisted: 2 } }),
+    ).not.toHaveProperty('trade');
+  });
 });

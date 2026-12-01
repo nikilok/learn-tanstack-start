@@ -32,6 +32,7 @@ import HeroText from '../components/HeroText';
 import HmrcResults from '../components/HmrcResults';
 import SearchBar from '../components/SearchBar';
 import SkeletonCards from '../components/SkeletonCards';
+import TradeLine from '../components/TradeLine';
 import { useFilterSearch } from '../hooks/useFilterSearch';
 import { useHmrcSearch } from '../hooks/useHmrcSearch';
 import { parsePlatform } from '../hooks/usePlatform';
@@ -63,7 +64,12 @@ import {
   MAX_QUESTION_CHARS,
   MIN_ASK_WORDS,
 } from '../lib/ask/eligibility';
-import { enterIntent, offerStands, settleEnterIntent } from '../lib/ask/enter';
+import {
+  enterIntent,
+  keepEnter,
+  offerStands,
+  settleEnterIntent,
+} from '../lib/ask/enter';
 import {
   applyPlan,
   describeFilters,
@@ -613,7 +619,11 @@ function Home() {
         }
         const ranking = outcome.ranking;
         if (!Object.keys(outcome.filters).length && !ranking) {
-          setAskProgress({ status: 'empty', reason: outcome.reason });
+          setAskProgress({
+            status: 'empty',
+            reason: outcome.reason,
+            ...(outcome.trade ? { trade: outcome.trade } : {}),
+          });
           return;
         }
         // Keyed and navigated in the registry's canonical form: the URL the
@@ -627,6 +637,7 @@ function Home() {
           mergedKey: paramsKey(merged),
           chips: describeFilters(outcome.filters),
           ranking,
+          ...(ranking && outcome.trade ? { trade: outcome.trade } : {}),
         };
         // The entry carries the plan: the effect above applies it on arrival
         // and keeps it for the tab, so nothing is set here that a later
@@ -1028,6 +1039,7 @@ function Home() {
                     type="button"
                     aria-label="Remove what they do from the question"
                     onClick={dropRanking}
+                    onKeyDown={keepEnter}
                     className="cursor-pointer border-none bg-transparent px-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink)"
                   >
                     ×
@@ -1055,11 +1067,19 @@ function Home() {
             <button
               type="button"
               onClick={clearAsk}
+              onKeyDown={keepEnter}
               className="cursor-pointer rounded-full border-none bg-transparent px-2 py-0.5 text-(--sea-ink-soft) underline-offset-2 transition hover:text-(--sea-ink) hover:underline"
             >
               Clear
             </button>
           </div>
+        )}
+        {/* The register's own listing of the trade the question named (lib/ask/trade). */}
+        {applied?.trade && (
+          <TradeLine
+            trade={applied.trade}
+            className="mt-2 text-sm text-(--sea-ink-soft)"
+          />
         )}
 
         {/* Hero shows only when input AND debounced search are both empty, so it

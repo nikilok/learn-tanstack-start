@@ -181,6 +181,26 @@ describe('applied store', () => {
     expect(loadApplied()).toBeNull();
   });
 
+  test('the trade a question named round-trips with its plan; one that is not a trade costs the plan its link, not the plan', () => {
+    const trade = {
+      label: 'Manufacture of weapons and ammunition',
+      more: 0,
+      count: 5,
+      params: { sic: '25400' },
+    };
+    saveApplied({ ...applied, ranking, trade });
+    expect(loadApplied()).toEqual({ ...applied, ranking, trade });
+    const broken = parseApplied({
+      ...applied,
+      ranking,
+      trade: { ...trade, count: 0 },
+    });
+    expect(broken).toEqual({ ...applied, ranking });
+    expect(broken).not.toHaveProperty('trade');
+    // A record from before plans carried a trade.
+    expect(parseApplied({ ...applied, ranking })).not.toHaveProperty('trade');
+  });
+
   test('storage that throws keeps nothing and breaks nothing', () => {
     Object.defineProperty(globalThis, 'sessionStorage', {
       configurable: true,

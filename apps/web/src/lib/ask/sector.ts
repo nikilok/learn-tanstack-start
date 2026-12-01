@@ -11,13 +11,23 @@ export function isSector(value: unknown): value is string {
   );
 }
 
-/** Where the sector a question named ends up once its first slice was judged: carried by the ranking as a preference while something was there to rank, else the filter it was, which a failed rerank still lists under (an empty shortlist answers unmatched instead, lib/ask/outcome). No sector places nothing. */
+/** How many companies a first slice had to rank: its shortlist's, and the companies registered in the trade asked for that were judged beside it. No ranking had none. */
+export function companiesToRank(
+  ranking: {
+    shortlist: readonly unknown[];
+    registered: readonly unknown[];
+  } | null,
+): number {
+  return ranking ? ranking.shortlist.length + ranking.registered.length : 0;
+}
+
+/** Where the sector a question named ends up once its first slice was judged: carried by the ranking as a preference while something was there to rank (companiesToRank), else the filter it was, which a failed rerank still lists under (nothing to rank answers unmatched instead, lib/ask/outcome). No sector places nothing. */
 export function placeSector(
   sector: string | null,
-  shortlisted: number,
+  toRank: number,
 ): { preference: string | null; filter: string | null } {
   if (sector === null) return { preference: null, filter: null };
-  return shortlisted > 0
+  return toRank > 0
     ? { preference: sector, filter: null }
     : { preference: null, filter: sector };
 }

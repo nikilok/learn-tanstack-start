@@ -49,7 +49,7 @@
         "@fingerprintjs/fingerprintjs": "5.2.0",
         "@flags-sdk/vercel": "1.3.0",
         "@mcp-b/global": "^2.3.2",
-        "@nikilok/thoth-engine": "0.4.4",
+        "@nikilok/thoth-engine": "0.5.0",
         "@ss/db": "workspace:*",
         "@ss/search-filters": "workspace:*",
         "@ss/skyline": "workspace:*",
@@ -366,7 +366,7 @@
 
     "@next/env": ["@next/env@16.0.10", "", {}, "sha512-8tuaQkyDVgeONQ1MeT9Mkk8pQmZapMKFh5B+OrFUlG3rVmYTXcXlBetBgTurKXGaIZvkoqRT9JL5K3phXcgang=="],
 
-    "@nikilok/thoth-engine": ["@nikilok/thoth-engine@0.4.4", "https://npm.pkg.github.com/download/@nikilok/thoth-engine/0.4.4/2c456e65f11117c9d253b5ae29f8a40388c7ca7d", { "peerDependencies": { "@ss/search-filters": "*", "drizzle-orm": "^0.45.2" } }, "sha512-LdSy8UDB+YC4W9UMEXDoY22shehykULaqAYKlYBaJ+lw4C0g14/0baT+PdL+W0mK0wViCj0YQA/jFq/Xxyx2Iw=="],
+    "@nikilok/thoth-engine": ["@nikilok/thoth-engine@0.5.0", "https://npm.pkg.github.com/download/@nikilok/thoth-engine/0.5.0/beeb9c72e760b0e4d433e73d273ab6828ec66629", { "peerDependencies": { "@ss/search-filters": "*", "drizzle-orm": "^0.45.2" } }, "sha512-uPg9WwxMboBUmLHvY74StQFLmJF0wyOYetpuFchBCD2IbZQfiXrOGK8/hQfJt/ssYk3aI0WaqFP2b7pLLJUf/g=="],
 
     "@noble/hashes": ["@noble/hashes@2.2.0", "", {}, "sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg=="],
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { canonicalSearchParams } from '@ss/search-filters';
 
-import { isSector, placeSector } from './sector';
+import { companiesToRank, isSector, placeSector } from './sector';
 
 describe('isSector', () => {
   test('a section the registry accepts, in its canonical form, is a sector; anything else is not', () => {
@@ -24,5 +24,23 @@ describe('placeSector', () => {
     expect(placeSector('K', 400)).toEqual({ preference: 'K', filter: null });
     expect(placeSector('K', 0)).toEqual({ preference: null, filter: 'K' });
     expect(placeSector(null, 400)).toEqual({ preference: null, filter: null });
+  });
+});
+
+describe('companiesToRank', () => {
+  test('the shortlist and the trade’s registered companies judged beside it both count; no ranking had none', () => {
+    expect(companiesToRank({ shortlist: ['A', 'B'], registered: ['C'] })).toBe(
+      3,
+    );
+    expect(companiesToRank({ shortlist: [], registered: [] })).toBe(0);
+    expect(companiesToRank(null)).toBe(0);
+  });
+
+  test('"show me companies that build guns": a maker whose account never says guns is judged from its registered trade, so with nobody shortlisted the sector still ranks and filters nothing', () => {
+    const judged = { shortlist: [], registered: ['MAKER'] };
+    expect(placeSector('C', companiesToRank(judged))).toEqual({
+      preference: 'C',
+      filter: null,
+    });
   });
 });

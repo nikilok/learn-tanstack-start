@@ -32,6 +32,7 @@ import {
 import BlackHole from './BlackHole';
 import HmrcCard from './HmrcCard';
 import SkeletonCards from './SkeletonCards';
+import TradeLine from './TradeLine';
 import UnionJackLens from './UnionJackLens';
 
 // Vertical centre of a card's name line from its top: py-2(8) + nameLine(24)/2.
@@ -448,6 +449,17 @@ export default function HmrcResults({
               >
                 {note}
               </p>
+            )}
+            {/* The register's listing of the trade a question with no answer named (lib/ask/trade). */}
+            {ask?.status === 'empty' && ask.trade && (
+              <TradeLine
+                trade={ask.trade}
+                className="max-w-sm rounded-2xl px-4 py-2 text-center text-sm text-(--sea-ink-soft) shadow-md backdrop-blur-md"
+                style={{
+                  backgroundColor:
+                    'color-mix(in srgb, var(--surface) 85%, transparent)',
+                }}
+              />
             )}
             {/* Users forget filters are on — offer the exit right where the dead end happens. */}
             {filtersActive && <ResetFilters search={search} />}

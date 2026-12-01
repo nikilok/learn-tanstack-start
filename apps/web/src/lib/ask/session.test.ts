@@ -259,6 +259,21 @@ describe('deriveAskHint', () => {
     });
   });
 
+  test('an answer that matched nobody still carries the trade it named, for the message to link to', () => {
+    const trade = {
+      label: 'Manufacture of weapons and ammunition',
+      more: 0,
+      count: 5,
+      params: { sic: '25400' },
+    };
+    expect(
+      deriveAskHint({
+        ...base,
+        progress: { status: 'empty', reason: 'unmatched', trade },
+      }).hint,
+    ).toEqual({ status: 'empty', reason: 'unmatched', keyboard: true, trade });
+  });
+
   test('a touch device has no key to name', () => {
     expect(deriveAskHint({ ...base, keyboard: false }).hint).toEqual({
       status: 'eligible',
@@ -621,5 +636,26 @@ describe('droppedRanking', () => {
         {},
       ),
     ).toBeNull();
+  });
+
+  test('the trade goes with what they do: a plan of filters alone links to no trade', () => {
+    const dropped = droppedRanking(
+      {
+        ...ranked,
+        chips: ['In Leeds'],
+        trade: {
+          label: 'Residential care activities',
+          more: 0,
+          count: 12,
+          params: { sic: '87300', location: 'Leeds' },
+        },
+      },
+      { location: 'Leeds' },
+    );
+    expect(dropped?.plan.trade).toBeUndefined();
+    // As the tab's record keeps it.
+    expect(JSON.parse(JSON.stringify(dropped?.plan))).not.toHaveProperty(
+      'trade',
+    );
   });
 });

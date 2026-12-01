@@ -11,17 +11,19 @@ import {
 import type { AskRanking } from './ask-loader';
 import { rankedIds } from './ranked-ids';
 import { isSector } from './sector';
+import { type AskTrade, parseTrade } from './trade';
 import { isTrancheOffset, TRANCHES_MAX } from './tranches';
 
 const STORAGE_KEY = 'ss-ask';
 
-/** A plan as it applied: the question, the filters set by hand before it, the merged set's key, its chips, and pathway B's ranking when the question said what the organisations do. */
+/** A plan as it applied: the question, the filters set by hand before it, the merged set's key, its chips, pathway B's ranking when the question said what the organisations do, and the registered trade it named when that has a listing to link to. */
 export type AppliedAsk = {
   text: string;
   base: SearchUrlParams;
   mergedKey: string;
   chips: string[];
   ranking: AskRanking | null;
+  trade?: AskTrade;
 };
 
 /** A value as a ranking: a span, its judged slices as company ids in rank order, each as the listing accepts them, the sector it named or null (a record from before the sector named none), and the walk's next offset or null (lib/ask/tranches); null when it is not one. */
@@ -65,12 +67,15 @@ export function parseApplied(value: unknown): AppliedAsk | null {
   // A ranking that is not one is a corrupt record, not a plan without one.
   const ranking = v.ranking == null ? null : parseRanking(v.ranking);
   if (v.ranking != null && ranking === null) return null;
+  // A trade that is not one costs the plan its link, nothing else.
+  const trade = parseTrade(v.trade);
   return {
     text: v.text,
     base: canonicalSearchParams(v.base),
     mergedKey: v.mergedKey,
     chips: v.chips,
     ranking,
+    ...(trade ? { trade } : {}),
   };
 }
 

@@ -12,6 +12,7 @@ import { type AppliedAsk, parseApplied } from './applied-store';
 import type { AskRanking } from './ask-loader';
 import type { EmptyReason } from './ask-loader';
 import { describeFilters, paramsKey } from './overlay';
+import type { AskTrade } from './trade';
 
 /** Whether this document may ask: known at mount, from the build while asking is public (lib/ask/public), else from the owner hint the server sets (lib/ask/access-hint). */
 export type AskAccess = 'open' | 'off';
@@ -22,12 +23,17 @@ export type AskProgress =
   | { status: 'pending' }
   | { status: 'unavailable' }
   | { status: 'cooldown' }
-  | { status: 'empty'; reason: EmptyReason };
+  | { status: 'empty'; reason: EmptyReason; trade?: AskTrade };
 
 /** What the listing says about asking the text as a question: the offer, the wait, why nothing came, or when a device waiting out a cooldown may ask again (lib/ask/cooldown). `keyboard` says the offer can name Enter; a touch device taps the arrow. */
 export type AskHint =
   | { status: 'eligible' | 'pending' | 'unavailable'; keyboard: boolean }
-  | { status: 'empty'; reason: EmptyReason; keyboard: boolean }
+  | {
+      status: 'empty';
+      reason: EmptyReason;
+      keyboard: boolean;
+      trade?: AskTrade;
+    }
   | { status: 'cooldown'; until: number; keyboard: boolean };
 
 /** What the box shows of the ask: a running question, an applied plan, or nothing. */
@@ -233,6 +239,8 @@ export function droppedRanking(
           ? live.chips
           : [...live.chips, ...describeFilters({ sicSection: sector })],
       ranking: null,
+      // The trade was named for what they do, which the plan no longer asks.
+      trade: undefined,
     },
     merged,
   };

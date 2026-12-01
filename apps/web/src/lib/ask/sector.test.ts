@@ -29,9 +29,9 @@ describe('placeSector', () => {
 
 describe('companiesToRank', () => {
   test('the shortlist and the trade’s registered companies judged beside it both count; no ranking had none', () => {
-    expect(
-      companiesToRank({ shortlist: ['A', 'B'], registered: ['C'] }),
-    ).toBe(3);
+    expect(companiesToRank({ shortlist: ['A', 'B'], registered: ['C'] })).toBe(
+      3,
+    );
     expect(companiesToRank({ shortlist: [], registered: [] })).toBe(0);
     expect(companiesToRank(null)).toBe(0);
   });

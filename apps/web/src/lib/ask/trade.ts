@@ -84,7 +84,10 @@ export function parseTrade(value: unknown): AskTrade | null {
 /** What an answer says of its trade and what the link reads: the register's claim alone, as nothing was read of these sponsors. */
 export function tradeCopy(trade: AskTrade): { text: string; action: string } {
   const one = trade.count === 1;
-  const filtered = Object.keys(trade.params).some((key) => key !== 'sic');
+  // An order lists the same sponsors: only what narrows them is a filter.
+  const filtered = Object.keys(trade.params).some(
+    (key) => key !== 'sic' && key !== 'sort' && key !== 'order',
+  );
   const classes =
     trade.more === 0
       ? ''

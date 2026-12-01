@@ -138,4 +138,15 @@ describe('tradeCopy', () => {
       '3 sponsors within your filters are registered at Companies House under “A” and 2 related classes.',
     );
   });
+
+  test('an order set by hand is no filter: the same sponsors are listed, so the count is not said to be within any', () => {
+    expect(
+      tradeCopy({
+        label: WEAPONS,
+        more: 0,
+        count: 5,
+        params: { sic: '25400', sort: 'name', order: 'desc' },
+      }).text,
+    ).toBe(`5 sponsors are registered at Companies House under “${WEAPONS}”.`);
+  });
 });

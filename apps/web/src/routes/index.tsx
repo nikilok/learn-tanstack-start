@@ -64,7 +64,12 @@ import {
   MAX_QUESTION_CHARS,
   MIN_ASK_WORDS,
 } from '../lib/ask/eligibility';
-import { enterIntent, offerStands, settleEnterIntent } from '../lib/ask/enter';
+import {
+  enterIntent,
+  keepEnter,
+  offerStands,
+  settleEnterIntent,
+} from '../lib/ask/enter';
 import {
   applyPlan,
   describeFilters,
@@ -1034,6 +1039,7 @@ function Home() {
                     type="button"
                     aria-label="Remove what they do from the question"
                     onClick={dropRanking}
+                    onKeyDown={keepEnter}
                     className="cursor-pointer border-none bg-transparent px-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink)"
                   >
                     ×
@@ -1061,6 +1067,7 @@ function Home() {
             <button
               type="button"
               onClick={clearAsk}
+              onKeyDown={keepEnter}
               className="cursor-pointer rounded-full border-none bg-transparent px-2 py-0.5 text-(--sea-ink-soft) underline-offset-2 transition hover:text-(--sea-ink) hover:underline"
             >
               Clear

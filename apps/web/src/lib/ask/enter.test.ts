@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   enterIntent,
   enterOpensRow,
+  keepEnter,
   offerStands,
   settleEnterIntent,
   submitPress,
@@ -110,5 +111,16 @@ describe('submitPress', () => {
     let prevented = 0;
     submitPress({ preventDefault: () => prevented++ });
     expect(prevented).toBe(1);
+  });
+});
+
+describe('keepEnter', () => {
+  test('Enter on a control of the question’s own goes no further, so the listing never opens its highlighted row for it; any other key passes', () => {
+    let stopped = 0;
+    keepEnter({ key: 'Enter', stopPropagation: () => stopped++ });
+    expect(stopped).toBe(1);
+    keepEnter({ key: 'ArrowDown', stopPropagation: () => stopped++ });
+    keepEnter({ key: ' ', stopPropagation: () => stopped++ });
+    expect(stopped).toBe(1);
   });
 });

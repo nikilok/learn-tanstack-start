@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { CSSProperties } from 'react';
 
+import { keepEnter } from '../lib/ask/enter';
 import { type AskTrade, tradeCopy } from '../lib/ask/trade';
 
 /** What the register says of a question's trade, with the link to its listing (lib/ask/trade). Following it is a plain filter navigation, which ends the question as any other does. */
@@ -25,6 +26,7 @@ export default function TradeLine({
           const active = document.activeElement;
           if (active instanceof HTMLElement) active.blur();
         }}
+        onKeyDown={keepEnter}
         className="font-medium whitespace-nowrap text-(--sea-ink) underline underline-offset-2"
       >
         {action}

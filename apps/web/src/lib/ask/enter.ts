@@ -53,3 +53,11 @@ export function submitPress(
   event.preventDefault();
   onEnter?.();
 }
+
+/** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). */
+export function keepEnter(event: {
+  key: string;
+  stopPropagation: () => void;
+}): void {
+  if (event.key === 'Enter') event.stopPropagation();
+}

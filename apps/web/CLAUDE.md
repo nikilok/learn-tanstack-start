@@ -74,7 +74,8 @@ with `!important` (needed to beat React's inline opacity). This lets React defau
   consume the key, so discarding would lose the back-nav scroll. This closes the
   permanent-hide where *any* truthy stale value lands on the empty/short/zero-result
   home with no consumer (a filter-mode zero-result listing still consumes the key —
-  the restore effect runs on `ready` regardless of rows). Its guard is shaped to
+  once its load has settled the restore effect runs on `ready`, with rows or without).
+  Its guard is shaped to
   preserve the key through a genuine pending restore, so it never races the restore
   effect — do NOT widen it to drop the `isLoading ||` disjunct or add `ready` to its
   deps.
@@ -157,8 +158,9 @@ during scroll (35-43% reduction in Layout/Recalculate style).
 
 The compact card has NO wrapping text by design: the org **name** truncates (one line),
 and the **metadata** (rating + location + route chip) never wraps — only the location and
-chip may truncate. So the ONLY height-varying element is the conditional italic
-"Previously …" line; everything else is a constant baked into `fixedHeight`.
+chip may truncate. So only two elements vary a row's height, each a whole line that is
+there or not: the conditional italic "Previously …" line and, below `sm`, the optional
+location line. Everything else is a constant baked into `fixedHeight`.
 
 The metadata is responsive and so is `fixedHeight`: **≥sm (640px)** it is one inline
 line (rating · location · chip); **<sm** each item stacks onto its own line (rating /
@@ -184,19 +186,20 @@ AND present** (inline ≥sm costs nothing); rating and chip are always present a
      `getText` a pure function of row data. If you change the name size/line-height, the
      metadata layout or its gaps, or the link padding, update BOTH numbers, the location
      field's `lineHeight`, and the breakpoint.
-   - The single remaining `fields[]` entry measures the **previous-name** line as a
+   - The other `fields[]` entry measures the **previous-name** line as a
      one-glyph sentinel (`row.matchedPreviousName ? 'M' : ''`) → exactly 1 line when a
      match exists, 0 when not — NOT the real text, because the rendered line is
      `truncate` (never wraps) so only its presence affects height. The card still
      renders the real `previousNameText()` from `utils.ts`; keep that line margin-free
      so its height stays exactly `lineCount * 16px`.
-   - Invariant: nothing in the card may wrap except that previous-name line (metadata
-     items truncate, never wrap). If you ever let the name or a metadata field wrap, you
-     must convert it back into a measured `fields[]` entry (real text, real font) AND
-     remove its fixed contribution from `fixedHeight` — the two move together.
+   - Invariant: nothing in the card may wrap: the name, the previous-name line and the
+     metadata items all truncate. If you ever let one of them wrap, you must measure it
+     as a `fields[]` entry (real text, real font) AND remove its fixed contribution from
+     `fixedHeight` — the two move together.
 2. **`HmrcResults.tsx`** — `LIST_GUTTER` is the results container's horizontal padding
-   class, and the `WidthProbe` every list-less branch renders carries it, so the width
-   measurement always matches the real list. Change the class there only.
+   class, and the `WidthProbe` the scene, offer and skeleton branches render carries it, so
+   the width measurement matches the real list. The `failed` branch measures on a hidden
+   div of its own with the class spelled out (`px-4`): change both.
 
 ### How the readiness gating works
 
@@ -216,8 +219,9 @@ ask's own included, is skeletons.
 
 ### Scroll restoration depends on `ready`
 
-The `hmrc-scroll-y` sessionStorage restore runs in a `useEffect([ready])` — it must wait
-for items to be in the DOM at correct heights before calling `window.scrollTo`.
+The `hmrc-scroll-y` sessionStorage restore runs in an effect gated on `restoresScroll`
+(`hooks/listing-state.ts`): once `ready`, and not while rows are still loading — it must
+wait for items to be in the DOM at correct heights before calling `window.scrollTo`.
 
 ### Highlight rail + Union Jack marker (NOT a per-card box)
 
@@ -366,14 +370,17 @@ logic doesn't tangle with base tokens, utilities, and component styles.
 
 - `HmrcCard` sets `style={{ viewTransitionName: 'active-card' }}` on the clicked card via
   React state in `HmrcResults` (`flushSync` on click so the DOM is committed before
-  TanStack Router calls `startViewTransition`). Safari overrides the active-card name to
-  `none` via `[style*="view-transition-name"] { ... !important }` because that's the only
-  way to beat an inline style from CSS.
+  TanStack Router calls `startViewTransition`). The Safari block in `transitions.css`
+  overrides the active-card name to `none` via
+  `[style*="view-transition-name"] { ... !important }` because that's the only way to beat
+  an inline style from CSS; the block is dormant while `browser-init.ts` shims
+  `startViewTransition` on non-Chromium engines (below).
 - The `data-browser` attribute on `<html>` is stamped pre-hydration by
   `scripts/browser-init.ts`. Generic mechanism — add `html[data-browser="chrome"] { … }`
   rules in `transitions.css` for future per-browser tweaks.
 - Forward navigation passes `viewTransition={{ types: ['forward'] }}` on the `Link` in
-  `HmrcCard`; back navigation passes `['back']` on the back link in `company.$slug.tsx`.
+  `HmrcCard`; back navigation passes `['back']` on the back link and the Esc navigate in
+  `components/BackToSearch.tsx`.
   Other navigations (e.g. search-param updates) deliberately do NOT pass `viewTransition`.
 - Browser back/forward pops animate via `defaultViewTransition` in `router.tsx`
   (`resolvePopTransitionTypes`): home ↔ details pops only — everything else returns
@@ -387,14 +394,13 @@ logic doesn't tangle with base tokens, utilities, and component styles.
   `history.back()` must stay instant, not flip the crash screen. **The option is gated
   on `supportsTypedViewTransitions && isBlink`**: the typed-VT gate stops an ungated
   object default from running an untyped transition for EVERY navigation (search
-  keystrokes included, where a stale `data-page-flip` could fire the back sweep); the
+  keystrokes included); the
   `isBlink` gate stops the resolver's per-pop DOM work on Safari/Firefox, where
   `browser-init.ts` shims `startViewTransition` to a no-op (WebKit + Gecko can't
   composite backdrop-filter in a VT snapshot). Old-iOS pops are instant by design.
-- The iOS edge-swipe gesture guard was **removed** (it kept a Safari swipe-back from
-  double-animating a real transition): `browser-init.ts` now shims
-  `document.startViewTransition` to a no-op on every non-Chromium engine, so Safari runs
-  no app transition at all — there is nothing to double.
+- Safari and Firefox run no app transition: `browser-init.ts` shims
+  `document.startViewTransition` to a no-op on every non-Chromium engine. An iOS
+  edge-swipe back therefore has no transition to double-animate and needs no gesture guard.
 - A forward pop onto details replays the click morph: the resolver names the origin
   card via a direct inline-style DOM write (React state can't commit before the OLD
   snapshot capture; the node unmounts with the nav), sweeping stale inline names first
@@ -410,11 +416,12 @@ logic doesn't tangle with base tokens, utilities, and component styles.
   `data-page-flip` on `<html>`, which the Safari-scoped rules in `transitions.css` key
   on instead of `:active-view-transition-type()`: TanStack Router only passes `types`
   to `startViewTransition` when `CSS.supports('selector(:active-view-transition-type(a))')`
-  is true (router-core's gate), and WebKit only shipped that pseudo-class in Safari 18.2 —
-  on iOS 18.0/18.1 the transition runs untyped, typed selectors match nothing, and Safari
-  silently falls back to the UA cross-fade. Current stamp sites: `HmrcCard` onClick (via
+  is true (router-core's gate), and WebKit only shipped that pseudo-class in Safari 18.2.
+  Those rules, and so the stamp, are dormant while `browser-init.ts` shims
+  `startViewTransition` on every non-Chromium engine (above): no transition runs there for
+  them to style. Current stamp sites: `HmrcCard` onClick (via
   `onActivate` in `HmrcResults`), and the Esc handler + back `Link` in
-  `company.$slug.tsx`. The attribute is re-stamped by every such nav and inert between
+  `components/BackToSearch.tsx`. The attribute is re-stamped by every such nav and inert between
   transitions, so it needs no cleanup. Chrome-only rules may keep the typed pseudo-class.
 
 ## /download owner gating — cross-file invariants
@@ -444,7 +451,7 @@ given no hint at all (see "Ask: who may ask, and how often").
   when the Flags Explorer has ≥1 flag to toggle. It gates no UI and looks unused —
   deleting it empties the registry and silently breaks new-owner bootstrap (and
   makes the `FLAGS_SECRET` kill-switch irreversible). It is the sole registry
-  entry since the `downloads` flag was removed.
+  entry.
 - **`/download` must NEVER get a cache routeRule** (route-rules.ts): the loader
   SSR-renders owner-specific content (private releases + Publish buttons from
   `getOwnerDesktopReleases`), which is only safe because documents render
@@ -736,11 +743,10 @@ crawler ranges, no address, no secret), when it passes.
   being kept, with every session cookie cleared; a session issued to it is
   refused at the edge (`decide`, the list read at most once a minute); `observe`
   only logs. The owner is issued one regardless.
-- **The hint cookie is `ss-session-expiry`,** renamed when sessions began naming
-  their device so every browser asks once and its session comes to name its
-  device. A session of the earlier shape (no device) still reads, as naming
-  none, until it runs out, so the change took no session away; the earlier
-  hint, `ss-session-hint`, is cleared wherever the hint is set or cleared.
+- **The hint cookie is `ss-session-expiry`.** A session value with no device in
+  it (the shape before sessions named one) reads as naming none until it runs
+  out, so no held session is refused for its shape, and the cookie's earlier
+  name, `ss-session-hint`, is cleared wherever the hint is set or cleared.
 - **The browser check holds the session ask until its challenge has run**, and
   a slow device can take a long while. So the ask's answer is timed from when
   the check lets it go (`sessionAskReleased`: a fetch wrapper installed before
@@ -826,9 +832,10 @@ user (usePreviewScenario: hydrate → type → real search → click → details
 - **The iframe mounts deferred** (`frameReady` in Preview.tsx: window `load`
   event — with a 4s safety net — then `requestIdleCallback`, setTimeout on
   Safari) so the second app copy doesn't compete with /download's own boot.
-  A launch splash — a replica of the shell/PWA splash (#120817 + white wordmark;
-  mirrors `.app-splash` in styles.css and `INITIAL_BG` in apps/desktop, keep in
-  lockstep) — fills the window from the first measured frame and fades out only
+  A launch splash — a replica of the shell's (the `--bg-page-edge` ground with
+  `Logo`'s default mark, so it follows the theme; mirrors `INITIAL_BG` in
+  apps/desktop/src/main/index.ts, keep in lockstep) — fills the window from the
+  first measured frame and fades out only
   when the iframe fires `load` (guarded against the initial about:blank
   'complete'), so the window never sits as a bare dark pane. (True no-JS still
   shows just the empty frame: the 1280×860 box is visibility-gated on the

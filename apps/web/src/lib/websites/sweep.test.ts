@@ -2024,3 +2024,78 @@ describe('sweepWebsites — an assessed row served from another host', () => {
     expect(h.applied[0].result).toMatchObject({ status: 'verified' });
   });
 });
+
+describe('sweepWebsites — reviewed rows', () => {
+  const holding =
+    '<html><body><h1>Harrowby Joinery Ltd</h1><p>We have ceased trading. Thank you to all our customers.</p></body></html>';
+  const page =
+    '<html><body><nav>Home About Services Contact</nav><p>Fabrication since 1987.</p></body></html>';
+  const reviewedRow = row({
+    evidence: 'reviewed',
+    confidence: '0.800',
+    url: 'https://www.acmewidgets.co.uk',
+  });
+
+  test('a holding page holds a reviewed row back and counts it', async () => {
+    const h = harness({
+      rows: [reviewedRow],
+      fetchSite: async (url) => live(url, holding),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'candidate',
+      evidence: 'reviewed',
+      confidence: '0.800',
+    });
+    expect(summary.noSiteThere).toBe(1);
+  });
+
+  test('is held while the host that served its page names no company of the row', async () => {
+    const h = harness({
+      rows: [reviewedRow],
+      fetchSite: async (url) => ({
+        ok: true,
+        url: 'https://www.elsewhere-trading.co.uk/',
+        html: page,
+        attemptedUrl: url,
+      }),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'candidate',
+      evidence: 'reviewed',
+    });
+    expect(summary.noSiteThere).toBe(1);
+  });
+
+  test('is confirmed live, at its own tier, while its own host serves a real page', async () => {
+    const h = harness({
+      rows: [reviewedRow],
+      fetchSite: async (url) => live(url, page),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'verified',
+      evidence: 'reviewed',
+      confidence: '0.800',
+    });
+    expect(summary.noSiteThere).toBe(0);
+    expect(summary.demoted).toBe(0);
+  });
+
+  test('a site that does not answer takes it off, with its tier kept', async () => {
+    const h = harness({
+      rows: [reviewedRow],
+      fetchSite: async (url) => ({
+        ok: false,
+        reason: 'timeout',
+        attemptedUrl: url,
+      }),
+    });
+    await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'unreachable',
+      evidence: 'reviewed',
+    });
+  });
+});

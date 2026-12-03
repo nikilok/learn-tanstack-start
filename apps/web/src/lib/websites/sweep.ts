@@ -10,7 +10,7 @@
 
 import { hostNamer } from './company-naming.ts';
 import type { WebsiteEvidence, WebsiteStatus } from './decide.ts';
-import { evidenceRank } from './decide.ts';
+import { CHOSEN_EVIDENCE, evidenceRank } from './decide.ts';
 import {
   needsRender,
   pageKey,
@@ -147,7 +147,7 @@ export type SweepSummary = {
    *  large "promoted" figure is a silent unpublish wearing the job's
    *  healthiest-looking metric. */
   demoted: number;
-  /** Rows held back from rendering: parked, for sale or a directory, as fetched or as a browser showed the homepage, or an `assessed` row on a holding page or another host. */
+  /** Rows held back from rendering: parked, for sale or a directory, as fetched or as a browser showed the homepage, or an `assessed` or `reviewed` row on a holding page or another host. */
   noSiteThere: number;
   /** `name_and_place` rows whose name or place was gone from every page read, and those not read well enough to tell. */
   nameAndPlaceGone: number;
@@ -588,8 +588,9 @@ export async function sweepWebsites(
         const host = hostOf(fetched.url);
         onAggregator = isAggregatorHost(host);
         looksParkedPage = looksParked(text);
-        placeholder = row.evidence === 'assessed' && looksPlaceholder(text);
-        servedElsewhere = row.evidence === 'assessed' && !hostNamer(row)(host);
+        const chosen = CHOSEN_EVIDENCE.has(row.evidence);
+        placeholder = chosen && looksPlaceholder(text);
+        servedElsewhere = chosen && !hostNamer(row)(host);
         thinPage = pageTooThin(text);
         postcodeConfirms = Boolean(
           row.postcode && deps.hasPostcode(fetched.html, row.postcode),

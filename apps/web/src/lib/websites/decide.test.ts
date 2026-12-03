@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { ExistingWebsite, ProposedWebsite } from './decide.ts';
 import {
+  CHOSEN_EVIDENCE,
   decideWebsite,
   evidenceConfidence,
   evidenceRank,
@@ -38,6 +39,10 @@ describe('statusForEvidence', () => {
     expect(statusForEvidence('assessed')).toBe('verified');
   });
 
+  test('a reviewed row lands verified, so its own arm can publish it', () => {
+    expect(statusForEvidence('reviewed')).toBe('verified');
+  });
+
   test('uncorroborated evidence stays a candidate and is never rendered', () => {
     expect(statusForEvidence('llm_adjudicated')).toBe('candidate');
     expect(statusForEvidence('domain_similarity')).toBe('candidate');
@@ -57,6 +62,7 @@ describe('evidenceRank', () => {
       'registry_unconfirmed',
       'llm_adjudicated',
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -75,6 +81,7 @@ describe('evidenceRank', () => {
     ];
     const verified: WebsiteEvidence[] = [
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -143,6 +150,57 @@ describe('evidenceRank', () => {
     }
   });
 
+  test('reviewed sits below every proof, above the fallback choice and every unproven tier', () => {
+    // No proof on the site either: any proof found later replaces it. It
+    // outranks the fallback's choice and loses to nothing weaker.
+    const row = existing({
+      url: 'https://quillmere.co.uk',
+      evidence: 'reviewed',
+      source: 'search',
+    });
+    for (const evidence of [
+      'postcode_on_page',
+      'name_and_place',
+      'registry',
+      'crn_on_page',
+    ] as const) {
+      expect(
+        decideWebsite(
+          row,
+          proposed({ url: 'https://other.co.uk', evidence, source: 'search' }),
+        ),
+      ).toEqual({ action: 'update' });
+    }
+    for (const evidence of [
+      'assessed',
+      'llm_adjudicated',
+      'registry_unconfirmed',
+      'domain_similarity',
+    ] as const) {
+      expect(
+        decideWebsite(
+          row,
+          proposed({ url: 'https://other.co.uk', evidence, source: 'search' }),
+        ),
+      ).toEqual({ action: 'keep' });
+    }
+    expect(evidenceRank('reviewed')).toBe(evidenceRank('assessed') + 1);
+    expect(evidenceRank('reviewed')).toBe(evidenceRank('postcode_on_page') - 1);
+    expect(evidenceConfidence('reviewed')).toBe(0.8);
+  });
+
+  test('the tiers chosen without a proof are the fallback choice and the reviewed one', () => {
+    // The sweep's hold reads this set; a tier added to it must land verified
+    // and stay below the weakest proof.
+    expect([...CHOSEN_EVIDENCE].sort()).toEqual(['assessed', 'reviewed']);
+    for (const evidence of CHOSEN_EVIDENCE) {
+      expect(statusForEvidence(evidence)).toBe('verified');
+      expect(evidenceRank(evidence)).toBeLessThan(
+        evidenceRank('postcode_on_page'),
+      );
+    }
+  });
+
   test('an unconfirmed registry row is not promoted by an LLM agreeing', () => {
     // The two tie deliberately, so neither can overwrite the other.
     expect(evidenceRank('registry_unconfirmed')).toBe(
@@ -159,6 +217,7 @@ describe('evidenceRank', () => {
       'registry_unconfirmed',
       'llm_adjudicated',
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -377,6 +436,28 @@ describe('decideWebsite — dead rows accept corrections', () => {
       `status = 'dead' AND excluded.confidence >= ${evidenceConfidence('postcode_on_page')})`,
     );
     expect(evidenceConfidence('assessed')).toBeLessThan(
+      evidenceConfidence('postcode_on_page'),
+    );
+  });
+
+  test('a reviewed site never replaces a dead row either', () => {
+    const dead = existing({
+      url: 'https://old-domain.co.uk',
+      evidence: 'crn_on_page',
+      status: 'dead',
+    });
+    expect(
+      decideWebsite(
+        dead,
+        proposed({
+          url: 'https://new-domain.co.uk',
+          evidence: 'reviewed',
+          source: 'search',
+        }),
+      ),
+    ).toEqual({ action: 'keep' });
+    // Its stored confidence stays under the SQL floor too.
+    expect(evidenceConfidence('reviewed')).toBeLessThan(
       evidenceConfidence('postcode_on_page'),
     );
   });

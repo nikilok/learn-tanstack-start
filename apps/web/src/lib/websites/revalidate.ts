@@ -15,6 +15,7 @@
 
 import type { WebsiteEvidence, WebsiteStatus } from './decide.ts';
 import {
+  CHOSEN_EVIDENCE,
   evidenceConfidence,
   evidenceRank,
   statusForEvidence,
@@ -82,9 +83,9 @@ export type RevalidateInput = {
    * `confirmation` read as gone still withdraws: that re-check read the site.
    */
   pageTooThin?: boolean;
-  /** The page is a holding page (looksPlaceholder): read for `assessed` rows, which it holds back. */
+  /** The page is a holding page (looksPlaceholder): read for `assessed` and `reviewed` rows, which it holds back. */
   placeholder?: boolean;
-  /** The page was served from a host that names no company of the row's: read for `assessed` rows, which it holds back. */
+  /** The page was served from a host that names no company of the row's: read for `assessed` and `reviewed` rows, which it holds back. */
   servedElsewhere?: boolean;
   /** A `name_and_place` row's re-check: its name or officer and its place still read, gone from pages that read, or not known this pass. */
   nameAndPlace?: NameAndPlaceCheck;
@@ -180,10 +181,10 @@ function hostAnswered(reason: RevalidateFailure, status?: number): boolean {
   );
 }
 
-/** Whether an `assessed` row's page shows nothing to link to: a holding page, or another host's page. */
-function assessedHeld(input: RevalidateInput): boolean {
+/** Whether the page of a row whose site was chosen with no proof shows nothing to link to: a holding page, or another host's page. */
+function chosenHeld(input: RevalidateInput): boolean {
   return (
-    input.evidence === 'assessed' &&
+    CHOSEN_EVIDENCE.has(input.evidence) &&
     Boolean(input.placeholder || input.servedElsewhere)
   );
 }
@@ -311,7 +312,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     // discoveryRank work elsewhere exists to prevent.
     if (evidence === 'registry_confirmed') evidence = 'registry';
     note = 'live; directory or profile listing, not a company website';
-  } else if (assessedHeld(input)) {
+  } else if (chosenHeld(input)) {
     // Promotes nothing, as a directory does: a later pass that finds the site back records any proof.
     note = input.placeholder
       ? 'live; holding page'
@@ -397,7 +398,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     // overturning.
     status = 'candidate';
     note += '; parked page, held back from rendering';
-  } else if (assessedHeld(input)) {
+  } else if (chosenHeld(input)) {
     // Held, never demoted, as a parked page is: a pass that finds the site back restores it.
     status = 'candidate';
     note += '; held back from rendering';

@@ -496,6 +496,7 @@ describe('a confirmation found beyond the homepage is re-read, not assumed', () 
       'postcode_on_page',
       'name_and_place',
       'assessed',
+      'reviewed',
     ] as const) {
       expect(confirmed({ evidence, confirmation: 'holds' }).evidence).toBe(
         evidence,
@@ -662,5 +663,101 @@ describe('an assessed row promotes nothing while its page shows nothing to link 
         }),
       ),
     ).toMatchObject({ status: 'verified', evidence: 'crn_on_page' });
+  });
+});
+
+describe('a reviewed row is swept as an assessed one is', () => {
+  test('a live page publishes it, with its tier and confidence kept', () => {
+    const r = revalidate(input({ evidence: 'reviewed' }));
+    expect(r).toMatchObject({
+      status: 'verified',
+      evidence: 'reviewed',
+      confidence: '0.800',
+      verified: true,
+    });
+  });
+
+  test('a holding page holds it back, never demoted', () => {
+    const r = revalidate(input({ evidence: 'reviewed', placeholder: true }));
+    expect(r).toMatchObject({
+      status: 'candidate',
+      evidence: 'reviewed',
+      confidence: '0.800',
+      verified: false,
+    });
+    expect(r.note).toContain('holding page');
+  });
+
+  test('a page another host served holds it back', () => {
+    const r = revalidate(
+      input({ evidence: 'reviewed', servedElsewhere: true }),
+    );
+    expect(r).toMatchObject({ status: 'candidate', evidence: 'reviewed' });
+    expect(r.note).toContain('names no company');
+  });
+
+  test('a held page promotes nothing, whatever proof it shows', () => {
+    for (const held of [{ placeholder: true }, { servedElsewhere: true }]) {
+      for (const proof of [
+        { crnFoundAt: 'https://www.example.co.uk/' },
+        {
+          postcodeFoundAt: 'https://www.example.co.uk/',
+          postcodeConfirms: true,
+        },
+      ]) {
+        const r = revalidate(
+          input({ evidence: 'reviewed', ...held, ...proof }),
+        );
+        expect(r).toMatchObject({ status: 'candidate', evidence: 'reviewed' });
+        expect(r.confidence).toBe('0.800');
+      }
+    }
+  });
+
+  test('a number or a postcode found on a live site promotes it', () => {
+    expect(
+      revalidate(
+        input({
+          evidence: 'reviewed',
+          crnFoundAt: 'https://www.example.co.uk/terms',
+        }),
+      ),
+    ).toMatchObject({ status: 'verified', evidence: 'crn_on_page' });
+    expect(
+      revalidate(
+        input({
+          evidence: 'reviewed',
+          postcodeFoundAt: 'https://www.example.co.uk/contact',
+        }),
+      ),
+    ).toMatchObject({ status: 'verified', evidence: 'postcode_on_page' });
+  });
+
+  test('a directory or a parked page holds it back, as it does any row', () => {
+    for (const shape of [{ onAggregator: true }, { looksParked: true }]) {
+      expect(
+        revalidate(input({ evidence: 'reviewed', ...shape })),
+      ).toMatchObject({ status: 'candidate', evidence: 'reviewed' });
+    }
+  });
+
+  test('a site that stops answering comes off at once and is written off on the second failure', () => {
+    const outcome = { ok: false, reason: 'timeout' } as const;
+    const first = revalidate(input({ evidence: 'reviewed', outcome }));
+    expect(first).toMatchObject({
+      status: 'unreachable',
+      evidence: 'reviewed',
+      confidence: '0.800',
+      failureCount: 1,
+    });
+    const second = revalidate(
+      input({
+        evidence: 'reviewed',
+        status: 'unreachable',
+        failureCount: 1,
+        outcome,
+      }),
+    );
+    expect(second).toMatchObject({ status: 'dead', evidence: 'reviewed' });
   });
 });

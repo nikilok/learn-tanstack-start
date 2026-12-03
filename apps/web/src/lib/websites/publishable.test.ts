@@ -11,6 +11,7 @@ import {
   POSTCODE_SHARE_LIMIT,
   PUBLISHABLE_EVIDENCE,
   publishableWebsiteGate,
+  REVIEWED_PUBLISHES,
 } from './publishable';
 
 const dialect = new PgDialect();
@@ -231,6 +232,151 @@ describe('the assessed arm', () => {
     expect(text).toContain(`(${arm})`);
     expect(text.match(/make_interval/g)).toBeNull();
     expect(params.slice(12)).toEqual(['search', 'assessed', 'active']);
+  });
+});
+
+describe('the reviewed arm', () => {
+  /** The arm's text with its first bound param at `first`. */
+  const arm = (first: number) =>
+    `"company_websites"."source" = $${first} and "company_websites"."evidence" = $${first + 1} and "company_websites"."named_url" = "company_websites"."url" and exists (select 1 from "companies_house_profiles" where ("companies_house_profiles"."company_number" = "company_websites"."company_number" and "companies_house_profiles"."company_status" = $${first + 2}))`;
+
+  test('as shipped, both gates are the SQL they were before the tier', () => {
+    // Literal on purpose: two renders of this file agree whatever the default becomes.
+    expect(render(publishableWebsiteGate())).toEqual({
+      text: '("company_websites"."status" = $1 and "company_websites"."checked_at" is not null and ("company_websites"."evidence" in ($2, $3, $4) or ("company_websites"."source" = $5 and "company_websites"."evidence" = $6 and "company_websites"."postcode_share" <= $7) or ("company_websites"."source" = $8 and "company_websites"."evidence" = $9) or (("company_websites"."source" = $10 and "company_websites"."evidence" = $11 and "company_websites"."postcode_share" is not null and "company_websites"."named_url" = "company_websites"."url") and "company_websites"."checked_at" >= now() - make_interval(days => $12)) or (("company_websites"."source" = $13 and "company_websites"."evidence" = $14 and "company_websites"."named_url" = "company_websites"."url" and exists (select 1 from "companies_house_profiles" where ("companies_house_profiles"."company_number" = "company_websites"."company_number" and "companies_house_profiles"."company_status" = $15))) and "company_websites"."checked_at" >= now() - make_interval(days => $16))) and "company_websites"."url" is not null)',
+      params: [
+        'verified',
+        'manual',
+        'crn_on_page',
+        'registry_confirmed',
+        'search',
+        'postcode_on_page',
+        10,
+        'search',
+        'name_and_place',
+        'search',
+        'postcode_on_page',
+        45,
+        'search',
+        'assessed',
+        'active',
+        45,
+      ],
+    });
+    expect(render(answersRetentionGate())).toEqual({
+      text: '("company_websites"."status" in ($1, $2) and "company_websites"."checked_at" is not null and ("company_websites"."evidence" in ($3, $4, $5) or ("company_websites"."source" = $6 and "company_websites"."evidence" = $7 and "company_websites"."postcode_share" <= $8) or ("company_websites"."source" = $9 and "company_websites"."evidence" = $10) or ("company_websites"."source" = $11 and "company_websites"."evidence" = $12 and "company_websites"."postcode_share" is not null and "company_websites"."named_url" = "company_websites"."url") or ("company_websites"."source" = $13 and "company_websites"."evidence" = $14 and "company_websites"."named_url" = "company_websites"."url" and exists (select 1 from "companies_house_profiles" where ("companies_house_profiles"."company_number" = "company_websites"."company_number" and "companies_house_profiles"."company_status" = $15)))) and "company_websites"."url" is not null)',
+      params: [
+        'verified',
+        'unreachable',
+        'manual',
+        'crn_on_page',
+        'registry_confirmed',
+        'search',
+        'postcode_on_page',
+        10,
+        'search',
+        'name_and_place',
+        'search',
+        'postcode_on_page',
+        'search',
+        'assessed',
+        'active',
+      ],
+    });
+  });
+
+  test('ships switched off, so neither gate carries it by default', () => {
+    // Off until its first pass is audited: merging the tier publishes nothing.
+    expect(REVIEWED_PUBLISHES).toBe(false);
+    for (const [byDefault, off] of [
+      [publishableWebsiteGate(), publishableWebsiteGate({ reviewed: false })],
+      [answersRetentionGate(), answersRetentionGate({ reviewed: false })],
+    ]) {
+      expect(render(byDefault)).toEqual(render(off));
+      expect(render(byDefault).params).not.toContain('reviewed');
+    }
+    // The publish gate's default is still the one the assessed arm's tests pin.
+    expect(render(publishableWebsiteGate()).params).toHaveLength(16);
+    expect(render(answersRetentionGate()).params).toHaveLength(15);
+  });
+
+  test('switched on, admits a search row whose url host names an active company, swept recently', () => {
+    const { text, params } = render(publishableWebsiteGate({ reviewed: true }));
+    expect(text).toContain(
+      `((${arm(17)}) and "company_websites"."checked_at" >= now() - make_interval(days => $20))`,
+    );
+    expect(params.slice(16)).toEqual([
+      'search',
+      'reviewed',
+      'active',
+      NAMED_HOST_LIVE_DAYS,
+    ]);
+  });
+
+  test('switching it on only adds the arm to each gate', () => {
+    const END = ') and "company_websites"."url" is not null)';
+    for (const [on, off] of [
+      [
+        publishableWebsiteGate({ reviewed: true }),
+        publishableWebsiteGate({ reviewed: false }),
+      ],
+      [
+        answersRetentionGate({ reviewed: true }),
+        answersRetentionGate({ reviewed: false }),
+      ],
+    ]) {
+      const a = render(on),
+        b = render(off);
+      expect(a.text.startsWith(b.text.slice(0, b.text.lastIndexOf(END)))).toBe(
+        true,
+      );
+      expect(a.text.endsWith(END)).toBe(true);
+      expect(a.text.length).toBeGreaterThan(b.text.length);
+      expect(a.params.slice(0, b.params.length)).toEqual(b.params);
+    }
+  });
+
+  test('retention keeps the arm without the sweep bound', () => {
+    const { text, params } = render(answersRetentionGate({ reviewed: true }));
+    expect(text).toContain(`(${arm(16)})`);
+    expect(text.match(/make_interval/g)).toBeNull();
+    expect(params.slice(15)).toEqual(['search', 'reviewed', 'active']);
+  });
+
+  test('its switch is its own: either arm stands without the other', () => {
+    const reviewedOnly = render(
+      publishableWebsiteGate({ assessed: false, reviewed: true }),
+    );
+    const assessedOnly = render(
+      publishableWebsiteGate({ assessed: true, reviewed: false }),
+    );
+    // One shape for both tiers: only the evidence value differs.
+    expect(reviewedOnly.text).toBe(assessedOnly.text);
+    expect(reviewedOnly.params.slice(12)).toEqual([
+      'search',
+      'reviewed',
+      'active',
+      NAMED_HOST_LIVE_DAYS,
+    ]);
+    expect(assessedOnly.params.slice(12)).toEqual([
+      'search',
+      'assessed',
+      'active',
+      NAMED_HOST_LIVE_DAYS,
+    ]);
+    expect(reviewedOnly.params).not.toContain('assessed');
+  });
+
+  test('switched off with the assessed arm off, both gates are what they were before either', () => {
+    for (const gate of [
+      publishableWebsiteGate({ assessed: false, reviewed: false }),
+      answersRetentionGate({ assessed: false, reviewed: false }),
+    ]) {
+      const { params } = render(gate);
+      expect(params).not.toContain('reviewed');
+      expect(params).not.toContain('assessed');
+      expect(params).toHaveLength(12);
+    }
   });
 });
 

@@ -42,6 +42,10 @@ export type WebsiteEvidence =
    *  company (fallback.ts): lands verified, publishes only through its own
    *  arm, and never replaces a dead row's url. */
   | 'assessed'
+  /** A search-found site a review accepted where no proof reached the
+   *  company (reviewed.ts): lands verified, publishes only through its own
+   *  arm, and never replaces a dead row's url. */
+  | 'reviewed'
   | 'llm_adjudicated'
   | 'registry_unconfirmed'
   | 'domain_similarity'
@@ -104,6 +108,8 @@ const LADDER: { tiers: WebsiteEvidence[]; confidence: number }[] = [
   { tiers: ['registry_unconfirmed', 'llm_adjudicated'], confidence: 0.6 },
   // Below every proof, so any number, postcode or two-signal proof found later replaces it.
   { tiers: ['assessed'], confidence: 0.75 },
+  // Below every proof too, and above the fallback's choice.
+  { tiers: ['reviewed'], confidence: 0.8 },
   { tiers: ['postcode_on_page'], confidence: 0.85 },
   // Above the postcode tier, so the sweep's postcode check never trades it for one that publishes less.
   { tiers: ['name_and_place'], confidence: 0.9 },
@@ -140,6 +146,13 @@ const DEAD_ROW_FLOOR = evidenceRank('postcode_on_page');
 /** DEAD_ROW_FLOOR's confidence, derived from the ladder so the SQL floor
  *  cannot drift from decideWebsite. */
 const DEAD_ROW_FLOOR_CONFIDENCE = LADDER[DEAD_ROW_FLOOR].confidence;
+
+/** Tiers whose site was chosen with no proof on it: the sweep holds such a
+ *  row back while its page shows nothing to link to. */
+export const CHOSEN_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set([
+  'assessed',
+  'reviewed',
+]);
 
 /** Rank for comparing two DISCOVERIES, with the sweep's own confirmation
  *  collapsed away. See the comment in decideWebsite. */
@@ -253,7 +266,8 @@ export function decideWebsite(
   // enough to mark a row dead, a live site with a proven number could be
   // replaced by an unconfirmed guess at someone else's address, and the proof
   // page destroyed with it. Only evidence backed by a proof may displace a
-  // dead row: a row that lands verified without one (`assessed`) may not.
+  // dead row: a row that lands verified without one (`assessed`, `reviewed`)
+  // may not.
   if (
     existing.status === 'dead' &&
     !isSameSite(existing.url, proposed.url) &&

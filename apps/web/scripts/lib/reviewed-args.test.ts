@@ -49,12 +49,63 @@ describe('parseReviewedArgs', () => {
   });
 
   test('an apply with nowhere to back up to stops the run', () => {
-    for (const args of [
-      ['--list=reviewed.json', '--apply'],
-      ['--list=reviewed.json', '--apply', '--backup='],
-    ]) {
-      expect(() => parseReviewedArgs(args)).toThrow('--apply needs --backup');
+    expect(() =>
+      parseReviewedArgs(['--list=reviewed.json', '--apply']),
+    ).toThrow('--apply needs --backup');
+  });
+
+  test('a flag given with no value stops the run: it is not read as left out', () => {
+    // Left out, `--report` writes no report and `--delay` takes the default;
+    // given empty, either would run as something other than what was asked.
+    for (const [args, flag] of [
+      [['--list=reviewed.json', '--report='], 'report'],
+      [['--list=reviewed.json', '--delay='], 'delay'],
+      [['--list=reviewed.json', '--backup='], 'backup'],
+      [['--list=reviewed.json', '--apply', '--backup='], 'backup'],
+      [['--list='], 'list'],
+      [['--list=', '--report=out.json'], 'list'],
+      [['--list=reviewed.json', '--dry-run', '--report='], 'report'],
+    ] as const) {
+      expect(() => parseReviewedArgs([...args])).toThrow(
+        `--${flag} needs a value`,
+      );
     }
+  });
+
+  test('a valued flag given twice stops the run: neither value is chosen for it', () => {
+    for (const [args, flag] of [
+      [
+        ['--list=reviewed.json', '--report=a.json', '--report=b.json'],
+        'report',
+      ],
+      // The second one empty: not read as the first alone.
+      [['--list=reviewed.json', '--report=a.json', '--report='], 'report'],
+      [['--list=reviewed.json', '--delay=0', '--delay=400'], 'delay'],
+      [['--list=a.json', '--list=b.json'], 'list'],
+      [['--list=a.json', '--list=a.json'], 'list'],
+      [
+        ['--list=a.json', '--apply', '--backup=a.json', '--backup=b.json'],
+        'backup',
+      ],
+    ] as const) {
+      expect(() => parseReviewedArgs([...args])).toThrow(
+        `--${flag} is given twice`,
+      );
+    }
+  });
+
+  test('a flag left out stays valid, each with its default', () => {
+    expect(parseReviewedArgs(['--list=reviewed.json'])).toMatchObject({
+      report: undefined,
+      backup: undefined,
+      delayMs: DEFAULT_DELAY_MS,
+    });
+    expect(
+      parseReviewedArgs(['--list=reviewed.json', '--report=out.json']),
+    ).toMatchObject({ report: 'out.json', delayMs: DEFAULT_DELAY_MS });
+    expect(
+      parseReviewedArgs(['--list=reviewed.json', '--delay=250']),
+    ).toMatchObject({ report: undefined, delayMs: 250 });
   });
 
   test('a backup path on a run that writes no backup stops the run', () => {
@@ -69,7 +120,7 @@ describe('parseReviewedArgs', () => {
   });
 
   test('no list stops the run', () => {
-    for (const args of [[], ['--list='], ['--dry-run']]) {
+    for (const args of [[], ['--dry-run'], ['--report=out.json']]) {
       expect(() => parseReviewedArgs(args)).toThrow('--list needs a file');
     }
   });

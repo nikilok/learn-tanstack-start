@@ -452,13 +452,75 @@ describe('decideWebsite invariants', () => {
     expect(statusForEvidence('reviewed')).toBe('verified');
   });
 
-  /** I10. The SQL predicate must admit exactly what decideWebsite admits: the
-   *  dead-row clause carries the same floor, or the database accepts a write
-   *  the in-process decision refused. */
+  /** I9b. Whatever tier a dead row holds, another address replaces it by a proof alone among the tiers that land verified: a site chosen without one never does, and a proof always does. */
+  test('I9b — a dead row at any tier is displaced by a proof, never by a site chosen without one', () => {
+    const violations: string[] = [];
+    for (const held of EVIDENCES) {
+      if (held === 'manual' || held === 'none') continue;
+      for (const evidence of EVIDENCES) {
+        for (const source of ['cqc', 'search']) {
+          const result = decideWebsite(
+            {
+              url: 'https://acme.co.uk',
+              status: 'dead',
+              evidence: held,
+              source: 'cqc',
+            },
+            { url: 'https://someone-else.co.uk', evidence, source },
+          );
+          const displaced = result.action === 'update';
+          const proven =
+            evidenceRank(evidence) >= evidenceRank('postcode_on_page');
+          if (proven && !displaced) {
+            violations.push(`${evidence} did not displace dead ${held}`);
+          }
+          if (CHOSEN_EVIDENCE.has(evidence) && displaced) {
+            violations.push(`${evidence} displaced dead ${held}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  /** I10. The SQL guard's dead-row clause carries the floor decideWebsite
+   *  uses, or the database accepts a write the in-process decision refused.
+   *  On the address the guard is the stricter of the two: it compares the
+   *  stored string, where the decision ignores `www.` and the scheme. */
   test('I10 — the SQL dead-row clause carries the evidence floor too', () => {
     const predicate = upgradeOnlyPredicateSql();
     expect(predicate).toContain("company_websites.status = 'dead'");
     expect(predicate).toMatch(/status = 'dead' AND excluded\.confidence >=/);
+  });
+
+  /** I10b. One site under two spellings is one address to the decision and two to the guard, which then holds a chosen site off a dead row: the safe direction, kept on purpose. */
+  test('I10b — the guard is stricter than the decision on the address of a dead row', () => {
+    const dead = {
+      url: 'https://old-domain.co.uk',
+      status: 'dead',
+      evidence: 'assessed',
+      source: 'search',
+    } as const;
+    // The decision: the dead row's own site, so the ladder decides.
+    expect(
+      decideWebsite(dead, {
+        url: 'https://www.old-domain.co.uk',
+        evidence: 'reviewed',
+        source: 'search',
+      }),
+    ).toEqual({ action: 'update' });
+    // Another site is held, as the guard holds both.
+    expect(
+      decideWebsite(dead, {
+        url: 'https://www.new-domain.co.uk',
+        evidence: 'reviewed',
+        source: 'search',
+      }),
+    ).toEqual({ action: 'keep' });
+    // The guard: any other string is another address.
+    expect(upgradeOnlyPredicateSql()).toContain(
+      'AND company_websites.url IS DISTINCT FROM excluded.url) IS NOT TRUE',
+    );
   });
 });
 

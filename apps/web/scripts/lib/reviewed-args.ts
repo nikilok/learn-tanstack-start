@@ -26,16 +26,17 @@ export type ReviewedArgs = {
   delayMs: number;
 };
 
-/** The value of a `--name=value` argument, or undefined when it was not passed or is empty. */
+/** The value of a `--name=value` argument, or undefined when it was not passed; one passed twice, or with no value, stops the run. */
 function valueOf(args: readonly string[], name: string): string | undefined {
   const prefix = `--${name}=`;
-  const value = args
-    .find((arg) => arg.startsWith(prefix))
-    ?.slice(prefix.length);
-  return value === '' ? undefined : value;
+  const given = args.filter((arg) => arg.startsWith(prefix));
+  if (given.length > 1) throw new Error(`--${name} is given twice`);
+  const value = given[0]?.slice(prefix.length);
+  if (value === '') throw new Error(`--${name} needs a value`);
+  return value;
 }
 
-/** Read the script's arguments; throws on one it does not know, no list, an apply with nowhere to back up to, or a dry run asked to write. */
+/** Read the script's arguments; throws on one it does not know, a flag given twice or with no value, no list, an apply with nowhere to back up to, or a dry run asked to write. */
 export function parseReviewedArgs(args: readonly string[]): ReviewedArgs {
   const unknown = args.filter((arg) => !KNOWN_ARG.test(arg));
   if (unknown.length > 0) {

@@ -208,8 +208,8 @@ function namedHostArm(): SQL {
 /** Whether `assessed` rows publish at all: on since the first pass's audit cleared the tier; off withdraws every one at once. */
 export const ASSESSED_PUBLISHES: boolean = true;
 
-/** Whether `reviewed` rows publish at all: off until its first pass is audited; off withdraws every one at once. */
-export const REVIEWED_PUBLISHES: boolean = false;
+/** Whether `reviewed` rows publish at all: on since the first wave's audit cleared the tier; off withdraws every one at once. */
+export const REVIEWED_PUBLISHES: boolean = true;
 
 /** A search-found site chosen with no proof on it, at one tier, while its url's host names the company and the company is active. */
 function chosenSiteArm(evidence: 'assessed' | 'reviewed'): SQL {

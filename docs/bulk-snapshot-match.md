@@ -69,8 +69,8 @@ snapshot-row adaptation.
   unpacked on the runner, nothing bulky written to Neon.
 - The file is dated the day CH published it, usually but not always the 1st
   (December 2026's is `2026-12-04`), and CH keeps only the latest. The script
-  takes the name from the download page (`en_output.html`) and falls back to
-  this month's and last month's `-01` names when the page can't be read.
+  tries the names on the download page (`en_output.html`) and this month's and
+  last month's `-01` names together, newest first.
 - `--dry-run` runs the full pipeline including live verification but writes
   nothing; `--max-verifications=N` caps API usage (default 2500 ≈ 25 min at
   ~1.8 req/s; capped-out orgs stay in the backlog for the next run);

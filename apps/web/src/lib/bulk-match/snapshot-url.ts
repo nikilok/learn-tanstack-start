@@ -1,6 +1,6 @@
 /**
  * Download URLs for the Companies House bulk snapshot (BasicCompanyDataAsOneFile).
- * The file is dated the day CH published it, so the download page's names come first.
+ * The file is dated the day CH published it, so the download page's names are tried as well as month-start guesses.
  */
 
 const SNAPSHOT_DOWNLOAD_BASE = 'https://download.companieshouse.gov.uk';
@@ -10,9 +10,14 @@ export const SNAPSHOT_INDEX_URL = `${SNAPSHOT_DOWNLOAD_BASE}/en_output.html`;
 
 const SNAPSHOT_NAME = /BasicCompanyDataAsOneFile-\d{4}-\d{2}-\d{2}\.zip/g;
 
+/** Unique names, newest first; the fixed-width date makes name order date order. */
+function newestFirst(names: Iterable<string>): string[] {
+  return [...new Set(names)].sort().reverse();
+}
+
 /** Snapshot zip names the download page mentions, newest first. */
 export function linkedSnapshotNames(html: string): string[] {
-  return [...new Set(html.match(SNAPSHOT_NAME) ?? [])].sort().reverse();
+  return newestFirst(html.match(SNAPSHOT_NAME) ?? []);
 }
 
 /** Month-start names for the current and previous UTC month. */
@@ -26,14 +31,13 @@ export function monthStartSnapshotNames(now: Date): string[] {
   });
 }
 
-/** URLs to try in order: the download page's names, then month-start guesses. */
+/** URLs to try, newest first: the download page's names and month-start guesses together. */
 export function snapshotUrlCandidates(
   now: Date,
   indexHtml: string | null,
 ): string[] {
-  const names = [
+  return newestFirst([
     ...(indexHtml ? linkedSnapshotNames(indexHtml) : []),
     ...monthStartSnapshotNames(now),
-  ];
-  return [...new Set(names)].map((name) => `${SNAPSHOT_DOWNLOAD_BASE}/${name}`);
+  ]).map((name) => `${SNAPSHOT_DOWNLOAD_BASE}/${name}`);
 }

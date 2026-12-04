@@ -347,6 +347,17 @@ describe('snapshotUrlCandidates', () => {
       chUrl('BasicCompanyDataAsOneFile-2026-10-01.zip'),
     ]);
   });
+
+  test('an older linked file is tried after a newer month-start name', () => {
+    // On 4 Dec 2026 the page changed 14 minutes after the new zip did.
+    const page = '<a href="BasicCompanyDataAsOneFile-2026-11-01.zip">';
+    expect(
+      snapshotUrlCandidates(new Date('2026-12-04T06:20:00Z'), page),
+    ).toEqual([
+      chUrl('BasicCompanyDataAsOneFile-2026-12-01.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-11-01.zip'),
+    ]);
+  });
 });
 
 describe('monthStartSnapshotNames', () => {

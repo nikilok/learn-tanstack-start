@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { ExistingWebsite, ProposedWebsite } from './decide.ts';
 import {
+  CHOSEN_EVIDENCE,
   decideWebsite,
   evidenceConfidence,
   evidenceRank,
@@ -38,6 +39,10 @@ describe('statusForEvidence', () => {
     expect(statusForEvidence('assessed')).toBe('verified');
   });
 
+  test('a reviewed row lands verified, so its own arm can publish it', () => {
+    expect(statusForEvidence('reviewed')).toBe('verified');
+  });
+
   test('uncorroborated evidence stays a candidate and is never rendered', () => {
     expect(statusForEvidence('llm_adjudicated')).toBe('candidate');
     expect(statusForEvidence('domain_similarity')).toBe('candidate');
@@ -57,6 +62,7 @@ describe('evidenceRank', () => {
       'registry_unconfirmed',
       'llm_adjudicated',
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -75,6 +81,7 @@ describe('evidenceRank', () => {
     ];
     const verified: WebsiteEvidence[] = [
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -143,6 +150,57 @@ describe('evidenceRank', () => {
     }
   });
 
+  test('reviewed sits below every proof, above the fallback choice and every unproven tier', () => {
+    // No proof on the site either: any proof found later replaces it. It
+    // outranks the fallback's choice and loses to nothing weaker.
+    const row = existing({
+      url: 'https://quillmere.co.uk',
+      evidence: 'reviewed',
+      source: 'search',
+    });
+    for (const evidence of [
+      'postcode_on_page',
+      'name_and_place',
+      'registry',
+      'crn_on_page',
+    ] as const) {
+      expect(
+        decideWebsite(
+          row,
+          proposed({ url: 'https://other.co.uk', evidence, source: 'search' }),
+        ),
+      ).toEqual({ action: 'update' });
+    }
+    for (const evidence of [
+      'assessed',
+      'llm_adjudicated',
+      'registry_unconfirmed',
+      'domain_similarity',
+    ] as const) {
+      expect(
+        decideWebsite(
+          row,
+          proposed({ url: 'https://other.co.uk', evidence, source: 'search' }),
+        ),
+      ).toEqual({ action: 'keep' });
+    }
+    expect(evidenceRank('reviewed')).toBe(evidenceRank('assessed') + 1);
+    expect(evidenceRank('reviewed')).toBe(evidenceRank('postcode_on_page') - 1);
+    expect(evidenceConfidence('reviewed')).toBe(0.8);
+  });
+
+  test('the tiers chosen without a proof are the fallback choice and the reviewed one', () => {
+    // The sweep's hold reads this set; a tier added to it must land verified
+    // and stay below the weakest proof.
+    expect([...CHOSEN_EVIDENCE].sort()).toEqual(['assessed', 'reviewed']);
+    for (const evidence of CHOSEN_EVIDENCE) {
+      expect(statusForEvidence(evidence)).toBe('verified');
+      expect(evidenceRank(evidence)).toBeLessThan(
+        evidenceRank('postcode_on_page'),
+      );
+    }
+  });
+
   test('an unconfirmed registry row is not promoted by an LLM agreeing', () => {
     // The two tie deliberately, so neither can overwrite the other.
     expect(evidenceRank('registry_unconfirmed')).toBe(
@@ -159,6 +217,7 @@ describe('evidenceRank', () => {
       'registry_unconfirmed',
       'llm_adjudicated',
       'assessed',
+      'reviewed',
       'postcode_on_page',
       'name_and_place',
       'registry',
@@ -378,6 +437,172 @@ describe('decideWebsite — dead rows accept corrections', () => {
     );
     expect(evidenceConfidence('assessed')).toBeLessThan(
       evidenceConfidence('postcode_on_page'),
+    );
+  });
+
+  test('a reviewed site never replaces a dead row either', () => {
+    const dead = existing({
+      url: 'https://old-domain.co.uk',
+      evidence: 'crn_on_page',
+      status: 'dead',
+    });
+    expect(
+      decideWebsite(
+        dead,
+        proposed({
+          url: 'https://new-domain.co.uk',
+          evidence: 'reviewed',
+          source: 'search',
+        }),
+      ),
+    ).toEqual({ action: 'keep' });
+    // Its stored confidence stays under the SQL floor too.
+    expect(evidenceConfidence('reviewed')).toBeLessThan(
+      evidenceConfidence('postcode_on_page'),
+    );
+  });
+
+  test('a reviewed site does not replace a dead assessed row, though it outranks the tier', () => {
+    // The ladder alone would let it: the hold comes before the ladder.
+    const dead = existing({
+      url: 'https://old-domain.co.uk',
+      evidence: 'assessed',
+      status: 'dead',
+      source: 'search',
+    });
+    expect(
+      decideWebsite(
+        dead,
+        proposed({
+          url: 'https://new-domain.co.uk',
+          evidence: 'reviewed',
+          source: 'search',
+        }),
+      ),
+    ).toEqual({ action: 'keep' });
+  });
+
+  test('no site chosen without a proof replaces a dead row, whatever tier the row holds', () => {
+    const tiers: WebsiteEvidence[] = [
+      'domain_similarity',
+      'registry_unconfirmed',
+      'llm_adjudicated',
+      'assessed',
+      'reviewed',
+      'postcode_on_page',
+      'name_and_place',
+      'registry',
+      'registry_confirmed',
+      'crn_on_page',
+    ];
+    for (const chosen of CHOSEN_EVIDENCE) {
+      for (const evidence of tiers) {
+        // The row's own source revising it, and another one.
+        for (const source of ['search', 'cqc']) {
+          expect(
+            decideWebsite(
+              existing({
+                url: 'https://old-domain.co.uk',
+                evidence,
+                status: 'dead',
+                source: 'search',
+              }),
+              proposed({
+                url: 'https://new-domain.co.uk',
+                evidence: chosen,
+                source,
+              }),
+            ),
+          ).toEqual({ action: 'keep' });
+        }
+      }
+    }
+  });
+
+  test('the hold is on a dead row and another address only', () => {
+    const row = (over: Partial<ExistingWebsite>) =>
+      existing({
+        url: 'https://old-domain.co.uk',
+        evidence: 'assessed',
+        source: 'search',
+        ...over,
+      });
+    const reviewed = (url: string) =>
+      proposed({ url, evidence: 'reviewed', source: 'search' });
+    // A live row is outranked as the ladder says.
+    expect(
+      decideWebsite(row({}), reviewed('https://new-domain.co.uk')),
+    ).toEqual({ action: 'update' });
+    // The dead row's own site is no other address.
+    expect(
+      decideWebsite(
+        row({ status: 'dead' }),
+        reviewed('https://www.old-domain.co.uk'),
+      ),
+    ).toEqual({ action: 'update' });
+  });
+
+  test('a tier that does not land verified is still decided on the ladder for a dead row', () => {
+    // A registry revising the address of its own dead unconfirmed row: the
+    // correction a hold on every weak tier would freeze out.
+    expect(
+      decideWebsite(
+        existing({
+          url: 'https://old-domain.co.uk',
+          evidence: 'registry_unconfirmed',
+          status: 'dead',
+          source: 'cqc',
+        }),
+        proposed({
+          url: 'https://new-domain.co.uk',
+          evidence: 'registry_unconfirmed',
+          source: 'cqc',
+        }),
+      ),
+    ).toEqual({ action: 'update' });
+    expect(
+      decideWebsite(
+        existing({
+          url: 'https://old-domain.co.uk',
+          evidence: 'domain_similarity',
+          status: 'dead',
+        }),
+        proposed({
+          url: 'https://new-domain.co.uk',
+          evidence: 'llm_adjudicated',
+        }),
+      ),
+    ).toEqual({ action: 'update' });
+  });
+
+  test('the SQL guard holds the same sites off a dead row, by their confidence', () => {
+    // Stricter than the decision, as the pin clause is: the address compared exactly.
+    expect(upgradeOnlyPredicateSql()).toEndWith(
+      " AND (company_websites.status = 'dead' AND excluded.confidence >= 0.75 AND excluded.confidence < 0.85 AND company_websites.url IS DISTINCT FROM excluded.url) IS NOT TRUE",
+    );
+    // The band is exactly the chosen tiers: no other tier's confidence falls in it.
+    const all: WebsiteEvidence[] = [
+      'none',
+      'domain_similarity',
+      'registry_unconfirmed',
+      'llm_adjudicated',
+      'assessed',
+      'reviewed',
+      'postcode_on_page',
+      'name_and_place',
+      'registry',
+      'registry_confirmed',
+      'crn_on_page',
+      'manual',
+    ];
+    for (const evidence of all) {
+      const confidence = evidenceConfidence(evidence);
+      expect(confidence >= 0.75 && confidence < 0.85).toBe(
+        CHOSEN_EVIDENCE.has(evidence),
+      );
+    }
+    expect(upgradeOnlyPredicateSql('other_table')).not.toContain(
+      'company_websites',
     );
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { WebsiteEvidence, WebsiteStatus } from './decide.ts';
 import {
+  CHOSEN_EVIDENCE,
   decideWebsite,
   evidenceConfidence,
   evidenceRank,
@@ -42,6 +43,7 @@ const EVIDENCES: WebsiteEvidence[] = [
   'registry_unconfirmed',
   'llm_adjudicated',
   'assessed',
+  'reviewed',
   'postcode_on_page',
   'name_and_place',
   'registry',
@@ -423,8 +425,8 @@ describe('decideWebsite invariants', () => {
    * backed by a proof. Without a floor, the weakest tier — "the registry's
    * name for this company does not match Companies House" — could replace a
    * proven company number at someone else's address, and two timeouts are
-   * enough to make a row dead. Landing verified is not enough: `assessed` does
-   * and is no proof.
+   * enough to make a row dead. Landing verified is not enough: `assessed` and
+   * `reviewed` do and are no proof.
    */
   test('I9 — only proven evidence may displace a dead row', () => {
     const violations: string[] = [];
@@ -447,15 +449,78 @@ describe('decideWebsite invariants', () => {
     }
     expect(violations).toEqual([]);
     expect(statusForEvidence('assessed')).toBe('verified');
+    expect(statusForEvidence('reviewed')).toBe('verified');
   });
 
-  /** I10. The SQL predicate must admit exactly what decideWebsite admits: the
-   *  dead-row clause carries the same floor, or the database accepts a write
-   *  the in-process decision refused. */
+  /** I9b. Whatever tier a dead row holds, another address replaces it by a proof alone among the tiers that land verified: a site chosen without one never does, and a proof always does. */
+  test('I9b — a dead row at any tier is displaced by a proof, never by a site chosen without one', () => {
+    const violations: string[] = [];
+    for (const held of EVIDENCES) {
+      if (held === 'manual' || held === 'none') continue;
+      for (const evidence of EVIDENCES) {
+        for (const source of ['cqc', 'search']) {
+          const result = decideWebsite(
+            {
+              url: 'https://acme.co.uk',
+              status: 'dead',
+              evidence: held,
+              source: 'cqc',
+            },
+            { url: 'https://someone-else.co.uk', evidence, source },
+          );
+          const displaced = result.action === 'update';
+          const proven =
+            evidenceRank(evidence) >= evidenceRank('postcode_on_page');
+          if (proven && !displaced) {
+            violations.push(`${evidence} did not displace dead ${held}`);
+          }
+          if (CHOSEN_EVIDENCE.has(evidence) && displaced) {
+            violations.push(`${evidence} displaced dead ${held}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  /** I10. The SQL guard's dead-row clause carries the floor decideWebsite
+   *  uses, or the database accepts a write the in-process decision refused.
+   *  On the address the guard is the stricter of the two: it compares the
+   *  stored string, where the decision ignores `www.` and the scheme. */
   test('I10 — the SQL dead-row clause carries the evidence floor too', () => {
     const predicate = upgradeOnlyPredicateSql();
     expect(predicate).toContain("company_websites.status = 'dead'");
     expect(predicate).toMatch(/status = 'dead' AND excluded\.confidence >=/);
+  });
+
+  /** I10b. One site under two spellings is one address to the decision and two to the guard, which then holds a chosen site off a dead row: the safe direction, kept on purpose. */
+  test('I10b — the guard is stricter than the decision on the address of a dead row', () => {
+    const dead = {
+      url: 'https://old-domain.co.uk',
+      status: 'dead',
+      evidence: 'assessed',
+      source: 'search',
+    } as const;
+    // The decision: the dead row's own site, so the ladder decides.
+    expect(
+      decideWebsite(dead, {
+        url: 'https://www.old-domain.co.uk',
+        evidence: 'reviewed',
+        source: 'search',
+      }),
+    ).toEqual({ action: 'update' });
+    // Another site is held, as the guard holds both.
+    expect(
+      decideWebsite(dead, {
+        url: 'https://www.new-domain.co.uk',
+        evidence: 'reviewed',
+        source: 'search',
+      }),
+    ).toEqual({ action: 'keep' });
+    // The guard: any other string is another address.
+    expect(upgradeOnlyPredicateSql()).toContain(
+      'AND company_websites.url IS DISTINCT FROM excluded.url) IS NOT TRUE',
+    );
   });
 });
 
@@ -737,25 +802,25 @@ describe('state machine invariants — the name_and_place re-check', () => {
   });
 });
 
-describe('state machine invariants — the assessed tier', () => {
-  /** I18. A holding page, or a page another host served, holds an `assessed` row back on every pass that reads one, and promotes nothing. */
-  test('I18 — an assessed row on a holding page or another host never renders or promotes', () => {
+describe('state machine invariants — the tiers chosen without a proof', () => {
+  /** I18. A holding page, or a page another host served, holds an `assessed` or `reviewed` row back on every pass that reads one, and promotes nothing. */
+  test('I18 — a chosen row on a holding page or another host never renders or promotes', () => {
     const violations: string[] = [];
     for (const c of CASES) {
       const { input } = c;
-      if (input.evidence !== 'assessed' || !input.outcome.ok) continue;
+      if (!CHOSEN_EVIDENCE.has(input.evidence) || !input.outcome.ok) continue;
       if (!input.placeholder && !input.servedElsewhere) continue;
       const r = revalidate(input);
       if (r.status === 'verified') violations.push(`${c.label} rendered`);
-      if (r.evidence !== 'assessed') {
+      if (r.evidence !== input.evidence) {
         violations.push(`${c.label} moved to ${r.evidence}`);
       }
     }
     expect(violations.slice(0, 10)).toEqual([]);
   });
 
-  /** I19. The two signals move an `assessed` row's status, and withhold a promotion, and nothing on any other row. */
-  test('I19 — the holding-page and other-host signals move only an assessed row', () => {
+  /** I19. The two signals move a chosen row's status, and withhold a promotion, and nothing on any other row. */
+  test('I19 — the holding-page and other-host signals move only a chosen row', () => {
     const violations: string[] = [];
     for (const c of CASES) {
       if (!c.input.placeholder && !c.input.servedElsewhere) continue;
@@ -765,7 +830,7 @@ describe('state machine invariants — the assessed tier', () => {
         placeholder: false,
         servedElsewhere: false,
       });
-      if (c.input.evidence !== 'assessed') {
+      if (!CHOSEN_EVIDENCE.has(c.input.evidence)) {
         if (JSON.stringify(r) !== JSON.stringify(without)) {
           violations.push(`${c.label} moved`);
         }
@@ -779,25 +844,31 @@ describe('state machine invariants — the assessed tier', () => {
   });
 
   /** I20. Held then read again lands exactly where it was. */
-  test('I20 — a hold then a pass that finds the site back is a round trip', () => {
-    const base = {
-      storedUrl: STORED_URL,
-      evidence: 'assessed' as WebsiteEvidence,
-      failureCount: 0,
-      attemptedUrl: STORED_URL,
-      outcome: { ok: true } as const,
-    };
-    const held = revalidate({
-      ...base,
-      status: 'verified',
-      placeholder: true,
-    });
-    expect(held).toMatchObject({ status: 'candidate', confidence: '0.750' });
-    const restored = revalidate({ ...base, status: held.status });
-    expect(restored).toMatchObject({
-      status: 'verified',
-      evidence: 'assessed',
-      confidence: '0.750',
-    });
-  });
+  test.each([
+    ['assessed', '0.750'],
+    ['reviewed', '0.800'],
+  ] as const)(
+    'I20 — a hold then a pass that finds the site back is a round trip: %s',
+    (evidence, confidence) => {
+      const base = {
+        storedUrl: STORED_URL,
+        evidence: evidence as WebsiteEvidence,
+        failureCount: 0,
+        attemptedUrl: STORED_URL,
+        outcome: { ok: true } as const,
+      };
+      const held = revalidate({
+        ...base,
+        status: 'verified',
+        placeholder: true,
+      });
+      expect(held).toMatchObject({ status: 'candidate', confidence });
+      const restored = revalidate({ ...base, status: held.status });
+      expect(restored).toMatchObject({
+        status: 'verified',
+        evidence,
+        confidence,
+      });
+    },
+  );
 });

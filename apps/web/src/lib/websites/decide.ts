@@ -42,6 +42,10 @@ export type WebsiteEvidence =
    *  company (fallback.ts): lands verified, publishes only through its own
    *  arm, and never replaces a dead row's url. */
   | 'assessed'
+  /** A search-found site a review accepted where no proof reached the
+   *  company (reviewed.ts): lands verified, publishes only through its own
+   *  arm, and never replaces a dead row's url. */
+  | 'reviewed'
   | 'llm_adjudicated'
   | 'registry_unconfirmed'
   | 'domain_similarity'
@@ -104,6 +108,8 @@ const LADDER: { tiers: WebsiteEvidence[]; confidence: number }[] = [
   { tiers: ['registry_unconfirmed', 'llm_adjudicated'], confidence: 0.6 },
   // Below every proof, so any number, postcode or two-signal proof found later replaces it.
   { tiers: ['assessed'], confidence: 0.75 },
+  // Below every proof too, and above the fallback's choice.
+  { tiers: ['reviewed'], confidence: 0.8 },
   { tiers: ['postcode_on_page'], confidence: 0.85 },
   // Above the postcode tier, so the sweep's postcode check never trades it for one that publishes less.
   { tiers: ['name_and_place'], confidence: 0.9 },
@@ -140,6 +146,16 @@ const DEAD_ROW_FLOOR = evidenceRank('postcode_on_page');
 /** DEAD_ROW_FLOOR's confidence, derived from the ladder so the SQL floor
  *  cannot drift from decideWebsite. */
 const DEAD_ROW_FLOOR_CONFIDENCE = LADDER[DEAD_ROW_FLOOR].confidence;
+/** VERIFIED_FLOOR's confidence, for the same reason. */
+const VERIFIED_FLOOR_CONFIDENCE = LADDER[VERIFIED_FLOOR].confidence;
+
+/** Tiers whose site was chosen with no proof on it, read off the ladder: the
+ *  ones that land verified below the dead-row floor. Such a site never takes
+ *  a dead row's place, and the sweep holds its row back while its page shows
+ *  nothing to link to. */
+export const CHOSEN_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set(
+  LADDER.slice(VERIFIED_FLOOR, DEAD_ROW_FLOOR).flatMap((rung) => rung.tiers),
+);
 
 /** Rank for comparing two DISCOVERIES, with the sweep's own confirmation
  *  collapsed away. See the comment in decideWebsite. */
@@ -205,7 +221,13 @@ export function upgradeOnlyPredicateSql(table = 'company_websites'): string {
     // unconfirmed guess replaces a proven number in the database even though
     // the in-process decision refused it.
     ` OR (${table}.status = 'dead' AND excluded.confidence >= ${DEAD_ROW_FLOOR_CONFIDENCE})` +
-    `)`
+    `)` +
+    // Mirrors the chosen tiers' hold, more strictly: no site chosen without a
+    // proof is written over a dead row's address, compared exactly.
+    ` AND (${table}.status = 'dead'` +
+    ` AND excluded.confidence >= ${VERIFIED_FLOOR_CONFIDENCE}` +
+    ` AND excluded.confidence < ${DEAD_ROW_FLOOR_CONFIDENCE}` +
+    ` AND ${table}.url IS DISTINCT FROM excluded.url) IS NOT TRUE`
   );
 }
 
@@ -253,13 +275,14 @@ export function decideWebsite(
   // enough to mark a row dead, a live site with a proven number could be
   // replaced by an unconfirmed guess at someone else's address, and the proof
   // page destroyed with it. Only evidence backed by a proof may displace a
-  // dead row: a row that lands verified without one (`assessed`) may not.
-  if (
-    existing.status === 'dead' &&
-    !isSameSite(existing.url, proposed.url) &&
-    evidenceRank(proposed.evidence) >= DEAD_ROW_FLOOR
-  ) {
-    return { action: 'update' };
+  // dead row: a row that lands verified without one (`assessed`, `reviewed`)
+  // may not, whatever tier the dead row holds.
+  if (existing.status === 'dead' && !isSameSite(existing.url, proposed.url)) {
+    if (evidenceRank(proposed.evidence) >= DEAD_ROW_FLOOR) {
+      return { action: 'update' };
+    }
+    // Before the ladder, which would let one outrank a weaker dead row.
+    if (CHOSEN_EVIDENCE.has(proposed.evidence)) return { action: 'keep' };
   }
 
   // `registry_confirmed` is `registry` plus a page check the SWEEP adds, not a

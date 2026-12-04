@@ -146,6 +146,9 @@
  * host names the company, the company is active and a sweep confirmed it live
  * within NAMED_HOST_LIVE_DAYS. ASSESSED_PUBLISHES switches the whole arm off
  * at once.
+ *
+ * `reviewed` publishes through an arm of the same shape, behind its own
+ * switch, REVIEWED_PUBLISHES.
  */
 
 import { companiesHouseProfiles, companyWebsites } from '@ss/db/schema';
@@ -205,11 +208,14 @@ function namedHostArm(): SQL {
 /** Whether `assessed` rows publish at all: on since the first pass's audit cleared the tier; off withdraws every one at once. */
 export const ASSESSED_PUBLISHES: boolean = true;
 
-/** A search-found site the fallback chose, while its url's host names the company and the company is active. */
-function assessedArm(): SQL {
+/** Whether `reviewed` rows publish at all: off until its first pass is audited; off withdraws every one at once. */
+export const REVIEWED_PUBLISHES: boolean = false;
+
+/** A search-found site chosen with no proof on it, at one tier, while its url's host names the company and the company is active. */
+function chosenSiteArm(evidence: 'assessed' | 'reviewed'): SQL {
   return and(
     eq(companyWebsites.source, 'search'),
-    eq(companyWebsites.evidence, 'assessed'),
+    eq(companyWebsites.evidence, evidence),
     eq(companyWebsites.namedUrl, companyWebsites.url),
     sql`exists (select 1 from ${companiesHouseProfiles} where ${and(
       eq(companiesHouseProfiles.companyNumber, companyWebsites.companyNumber),
@@ -218,8 +224,18 @@ function assessedArm(): SQL {
   ) as SQL;
 }
 
+/** A site the fallback chose. */
+function assessedArm(): SQL {
+  return chosenSiteArm('assessed');
+}
+
+/** A site a review accepted. */
+function reviewedArm(): SQL {
+  return chosenSiteArm('reviewed');
+}
+
 /** Which switchable arms a gate carries; each defaults to its switch. */
-export type GateOptions = { assessed?: boolean };
+export type GateOptions = { assessed?: boolean; reviewed?: boolean };
 
 /** A sweep confirmed the row live within NAMED_HOST_LIVE_DAYS. */
 function confirmedRecently(): SQL {
@@ -255,6 +271,7 @@ function gateWithStatusArm(
   statusArm: SQL,
   namedHost: SQL,
   assessed: SQL | undefined,
+  reviewed: SQL | undefined,
 ): SQL {
   return and(
     statusArm,
@@ -265,6 +282,7 @@ function gateWithStatusArm(
       nameAndPlaceArm(),
       namedHost,
       assessed,
+      reviewed,
     ),
     isNotNull(companyWebsites.url),
   ) as SQL;
@@ -272,11 +290,13 @@ function gateWithStatusArm(
 
 export function publishableWebsiteGate({
   assessed = ASSESSED_PUBLISHES,
+  reviewed = REVIEWED_PUBLISHES,
 }: GateOptions = {}): SQL {
   return gateWithStatusArm(
     eq(companyWebsites.status, 'verified') as SQL,
     and(namedHostArm(), confirmedRecently()) as SQL,
     assessed ? (and(assessedArm(), confirmedRecently()) as SQL) : undefined,
+    reviewed ? (and(reviewedArm(), confirmedRecently()) as SQL) : undefined,
   );
 }
 
@@ -294,18 +314,21 @@ export function publishableWebsiteGate({
  * fires only on genuine loss: `dead` (written off after two consecutive
  * failures), `none`/`candidate`, an evidence demotion below the publishable
  * tiers, a postcode share above the limit on a host that does not name the
- * company, or a null URL. A stalled sweep is no loss, so the named-host and
- * assessed arms keep their rows here however long ago their last check was.
+ * company, or a null URL. A stalled sweep is no loss, so the named-host,
+ * assessed and reviewed arms keep their rows here however long ago their last
+ * check was.
  * It never renders anything — the render gate is the only publish decision.
  */
 export const ANSWER_RETENTION_STATUSES = ['verified', 'unreachable'] as const;
 
 export function answersRetentionGate({
   assessed = ASSESSED_PUBLISHES,
+  reviewed = REVIEWED_PUBLISHES,
 }: GateOptions = {}): SQL {
   return gateWithStatusArm(
     inArray(companyWebsites.status, [...ANSWER_RETENTION_STATUSES]) as SQL,
     namedHostArm(),
     assessed ? assessedArm() : undefined,
+    reviewed ? reviewedArm() : undefined,
   );
 }

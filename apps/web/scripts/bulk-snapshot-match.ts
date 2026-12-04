@@ -48,6 +48,11 @@ import {
   snapshotRowToCompany,
 } from '../src/lib/bulk-match/snapshot-row.ts';
 import {
+  linkedSnapshotNames,
+  SNAPSHOT_INDEX_URL,
+  snapshotUrlCandidates,
+} from '../src/lib/bulk-match/snapshot-url.ts';
+import {
   isUnsupportedNameOnlyMatch,
   type RegisteredOffice,
 } from '../src/lib/hmrc-ch/name-only-guard.ts';
@@ -185,26 +190,35 @@ async function fetchApi(
 // Snapshot download
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DOWNLOAD_BASE = 'https://download.companieshouse.gov.uk';
-
-/** Current month's file, falling back to last month's (the snapshot lands in
- *  the first days of each month). */
-function snapshotUrlCandidates(now: Date): string[] {
-  const monthStart = (offset: number) =>
-    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
-  return [0, 1].map((offset) => {
-    const d = monthStart(offset);
-    const stamp = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`;
-    return `${DOWNLOAD_BASE}/BasicCompanyDataAsOneFile-${stamp}.zip`;
-  });
+/** The download page's HTML, or null when it can't be read. */
+async function fetchSnapshotIndex(): Promise<string | null> {
+  console.log(`Reading ${SNAPSHOT_INDEX_URL} …`);
+  try {
+    const res = await fetch(SNAPSHOT_INDEX_URL, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      console.log(`  download page answered HTTP ${res.status}`);
+      return null;
+    }
+    const html = await res.text();
+    if (linkedSnapshotNames(html).length === 0) {
+      console.log('  download page links no snapshot zip');
+    }
+    return html;
+  } catch (err) {
+    console.log(`  download page unreachable: ${(err as Error).message}`);
+    return null;
+  }
 }
 
+/** Downloads and unzips the first snapshot candidate that exists; returns its CSV path. */
 async function downloadSnapshot(workDir: string): Promise<string> {
-  for (const url of snapshotUrlCandidates(new Date())) {
+  const indexHtml = await fetchSnapshotIndex();
+  for (const url of snapshotUrlCandidates(new Date(), indexHtml)) {
     console.log(`Downloading ${url} …`);
     const zipPath = join(workDir, basename(url));
-    // curl, not fetch: streams ~470MB straight to disk with retries; -f turns
-    // a 404 (snapshot not published yet) into the previous-month fallback.
+    // curl, not fetch: streams ~470MB straight to disk with retries.
     const dl = Bun.spawnSync([
       'curl',
       '-fsSL',
@@ -215,9 +229,8 @@ async function downloadSnapshot(workDir: string): Promise<string> {
       url,
     ]);
     if (dl.exitCode !== 0) {
-      console.log(
-        `  download failed (curl exit ${dl.exitCode}) — trying previous month`,
-      );
+      const reason = dl.stderr.toString().trim() || `curl exit ${dl.exitCode}`;
+      console.log(`  download failed: ${reason}`);
       continue;
     }
     console.log(`  saved ${zipPath}`);
@@ -229,7 +242,9 @@ async function downloadSnapshot(workDir: string): Promise<string> {
     if (!csv) throw new Error('no CSV found inside snapshot zip');
     return join(workDir, csv);
   }
-  throw new Error('no snapshot zip available for current or previous month');
+  throw new Error(
+    'no snapshot zip found from the download page or month-start names',
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -9,6 +9,11 @@ import {
   type SnapshotCompany,
   snapshotRowToCompany,
 } from './snapshot-row.ts';
+import {
+  linkedSnapshotNames,
+  monthStartSnapshotNames,
+  snapshotUrlCandidates,
+} from './snapshot-url.ts';
 
 const entry = (org: string, over: Partial<BacklogEntry> = {}): BacklogEntry => {
   const legal = parseHmrcName(org).parsedLegal;
@@ -301,5 +306,79 @@ describe('matchSnapshotCompany — short-squash previous names still reach Tier 
     );
     expect(hits).toHaveLength(1);
     expect(hits[0].tier).toBe('B');
+  });
+});
+
+const chUrl = (name: string) =>
+  `https://download.companieshouse.gov.uk/${name}`;
+
+// The download page's markup for the one-file snapshot and a part file.
+const DEC_2026_PAGE = [
+  '<ul><li><a href="BasicCompanyDataAsOneFile-2026-12-04.zip">BasicCompanyDataAsOneFile-2026-12-04.zip  (470Mb)</a></li></ul>',
+  '<li><a href="BasicCompanyData-2026-12-04-part1_7.zip">BasicCompanyData-2026-12-04-part1_7.zip  (69Mb)</a></li>',
+].join('\n');
+
+describe('snapshotUrlCandidates', () => {
+  test('December 2026: the linked 12-04 file is tried before the -01 guesses that returned 404', () => {
+    expect(
+      snapshotUrlCandidates(new Date('2026-12-04T08:01:28Z'), DEC_2026_PAGE),
+    ).toEqual([
+      chUrl('BasicCompanyDataAsOneFile-2026-12-04.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-12-01.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-11-01.zip'),
+    ]);
+  });
+
+  test('without the page, only the month-start guesses are tried', () => {
+    expect(
+      snapshotUrlCandidates(new Date('2026-12-04T08:01:28Z'), null),
+    ).toEqual([
+      chUrl('BasicCompanyDataAsOneFile-2026-12-01.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-11-01.zip'),
+    ]);
+  });
+
+  test('a linked file that matches a guess is tried once', () => {
+    const page = '<a href="BasicCompanyDataAsOneFile-2026-11-01.zip">';
+    expect(
+      snapshotUrlCandidates(new Date('2026-11-03T19:35:42Z'), page),
+    ).toEqual([
+      chUrl('BasicCompanyDataAsOneFile-2026-11-01.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-10-01.zip'),
+    ]);
+  });
+
+  test('an older linked file is tried after a newer month-start name', () => {
+    // On 4 Dec 2026 the page changed 14 minutes after the new zip did.
+    const page = '<a href="BasicCompanyDataAsOneFile-2026-11-01.zip">';
+    expect(
+      snapshotUrlCandidates(new Date('2026-12-04T06:20:00Z'), page),
+    ).toEqual([
+      chUrl('BasicCompanyDataAsOneFile-2026-12-01.zip'),
+      chUrl('BasicCompanyDataAsOneFile-2026-11-01.zip'),
+    ]);
+  });
+});
+
+describe('monthStartSnapshotNames', () => {
+  test('January falls back to the previous December', () => {
+    expect(monthStartSnapshotNames(new Date('2027-01-03T12:19:00Z'))).toEqual([
+      'BasicCompanyDataAsOneFile-2027-01-01.zip',
+      'BasicCompanyDataAsOneFile-2026-12-01.zip',
+    ]);
+  });
+});
+
+describe('linkedSnapshotNames', () => {
+  test('skips the part files and repeats, newest first', () => {
+    const page = `BasicCompanyDataAsOneFile-2026-11-01.zip\n${DEC_2026_PAGE}`;
+    expect(linkedSnapshotNames(page)).toEqual([
+      'BasicCompanyDataAsOneFile-2026-12-04.zip',
+      'BasicCompanyDataAsOneFile-2026-11-01.zip',
+    ]);
+  });
+
+  test('a page without a snapshot link yields nothing', () => {
+    expect(linkedSnapshotNames('<p>Service unavailable</p>')).toEqual([]);
   });
 });

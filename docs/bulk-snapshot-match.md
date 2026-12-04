@@ -16,7 +16,7 @@ classes are structurally unreachable that way:
 - Correct matches ranked below the 20-result cutoff (common names).
 - Renames only discoverable via previous names the search doesn't surface.
 
-The free monthly bulk file (`BasicCompanyDataAsOneFile-YYYY-MM-01.zip`,
+The free monthly bulk file (`BasicCompanyDataAsOneFile-YYYY-MM-DD.zip`,
 ~5.5M live companies with CompanyStatus, RegAddress PostTown/County and up
 to 10 previous names) removes both constraints: one streaming pass compares
 the entire register against the entire backlog.
@@ -67,6 +67,10 @@ snapshot-row adaptation.
   midday avoids the nightly sweep window and the shared `phase5-sweep`
   concurrency group serialises against the tiers). ~450MB download, ~2.6GB
   unpacked on the runner, nothing bulky written to Neon.
+- The file is dated the day CH published it, usually but not always the 1st
+  (December 2026's is `2026-12-04`), and CH keeps only the latest. The script
+  tries the names on the download page (`en_output.html`) and this month's and
+  last month's `-01` names together, newest first.
 - `--dry-run` runs the full pipeline including live verification but writes
   nothing; `--max-verifications=N` caps API usage (default 2500 ≈ 25 min at
   ~1.8 req/s; capped-out orgs stay in the backlog for the next run);

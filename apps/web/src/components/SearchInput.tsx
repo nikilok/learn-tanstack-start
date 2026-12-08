@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { memo, useEffect, useRef } from 'react';
 
-import { submitPress } from '../lib/ask/enter';
+import { keepEnter, submitPress } from '../lib/ask/enter';
 import type { AskBoxMode } from '../lib/ask/session';
 import SearchIcon from './SearchIcon';
 
@@ -15,9 +15,10 @@ import styles from './SearchInput.module.css';
  * once, while `focus` re-focuses on every truthy transition. Submitting the
  * box (Enter, or a phone keyboard's search key) hands the press to `onEnter`
  * (the parent asks while it offers to, or remembers the press until it
- * does); while `askEnabled`, an arrow beside the clear button
- * hands the text to `onAsk`. `askMode` wears the spectrum ring: turning while
- * a question runs, steady while its plan is applied.
+ * does); while `askEnabled`, an arrow beside the clear button, ringed in the
+ * spectrum, hands the text to `onAsk`, rows listed or not. `askMode` wears
+ * the spectrum ring: turning while a question runs, steady while its plan is
+ * applied.
  */
 export default memo(function SearchInput({
   inputRef,
@@ -125,7 +126,7 @@ export default memo(function SearchInput({
         }}
         onBlur={onBlur}
         placeholder={placeholder}
-        className={`relative w-full rounded-lg border border-(--sea-ink-soft)/20 bg-(--bg-base) px-4 py-3 ${askEnabled ? 'pr-[4.5rem]' : 'pr-10'} text-lg text-(--sea-ink) placeholder:text-(--sea-ink-soft)/50 focus:border-(--sea-ink-soft)/40 focus:ring-0 focus:outline-none ${styles.input}`}
+        className={`relative w-full rounded-lg border border-(--sea-ink-soft)/20 bg-(--bg-base) px-4 py-3 ${askEnabled ? 'pr-[5.5rem]' : 'pr-10'} text-lg text-(--sea-ink) placeholder:text-(--sea-ink-soft)/50 focus:border-(--sea-ink-soft)/40 focus:ring-0 focus:outline-none ${styles.input}`}
       />
       {/* Ask ring: turns while the question runs, holds while its plan is applied */}
       <span
@@ -133,14 +134,21 @@ export default memo(function SearchInput({
         className={styles.ring}
         data-ask={askMode === 'off' ? undefined : askMode}
       />
-      {/* Ask button — beside the clear button while the text can be asked */}
+      {/* Ask button — left of the clear button while the text can be asked; its offset, its tap area (module CSS) and the text's right padding move together */}
       {askEnabled && (
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onAsk?.()}
+          onClick={(e) => {
+            // Pressed by keyboard, the arrow holds the focus and is about to go: the box takes it back.
+            if (document.activeElement === e.currentTarget)
+              inputRef.current?.focus({ preventScroll: true });
+            onAsk?.();
+          }}
+          // Enter on the arrow asks: the listing would open its highlighted row.
+          onKeyDown={keepEnter}
           aria-label="Ask this as a question"
-          className="absolute top-1/2 right-10 -translate-y-1/2 rounded-full p-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink)"
+          className={`absolute top-1/2 right-[3.25rem] -translate-y-1/2 rounded-full p-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink) ${styles.askButton}`}
         >
           <svg
             viewBox="0 0 20 20"

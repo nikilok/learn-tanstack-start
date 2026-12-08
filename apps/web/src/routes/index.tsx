@@ -58,11 +58,10 @@ import {
   waitAfter,
 } from '../lib/ask/cooldown';
 import {
+  arrowOffered,
+  askableText,
   askEligible,
-  askWordCount,
   extendsEmptyPrefix,
-  MAX_QUESTION_CHARS,
-  MIN_ASK_WORDS,
 } from '../lib/ask/eligibility';
 import {
   enterIntent,
@@ -279,9 +278,10 @@ function Home() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Ask (lib/ask): a description that found nothing by name can be asked as
-  // a question on Enter, and the plan's filters overlay whatever was set by
-  // hand. The filters then live in the URL and the durable store like any
+  // Ask (lib/ask): a text of three words or more can be asked as a question
+  // by the box's arrow, and on Enter once it has found nothing by name; the
+  // plan's filters overlay whatever was set by hand. The filters then live
+  // in the URL and the durable store like any
   // applied set; the question, its chips and the base to restore are kept for
   // the tab (applied-store), so a company page's back link brings the whole
   // listing back. Editing or clearing the text restores the base. The state
@@ -538,14 +538,24 @@ function Home() {
   // there while asking is public: whether the text found nothing is the
   // search's to say, and a search streamed with the document can settle
   // between the server's render and this one's hydration.
+  const askReady =
+    mounted && askAccess === 'open' && readiness.status !== 'off';
   const couldAsk = askEligible({
     confirmedEmpty: confirmedEmpty || holding,
     text: search,
-    ready: mounted && askAccess === 'open' && readiness.status !== 'off',
+    ready: askReady,
     preview,
   });
-  // The token is minted the first time the offer would show, so Enter has it
-  // ready. The loader shares one mint per document, so re-runs cost nothing;
+  // The arrow asks the text as the box holds it, whatever its name search finds.
+  const couldPress = arrowOffered({
+    text: liveQuery.trim(),
+    ready: askReady,
+    preview,
+  });
+  // The token is minted the first time Enter's offer would show, so Enter has
+  // it ready; an arrow pressed over rows by name mints as it asks, so a name
+  // search alone never mints. The loader shares one mint per document, so
+  // re-runs cost nothing;
   // a mint that fails leaves access as it was and is tried again on the next
   // text, and a refused one closes the document: the hint is no credential.
   // A device told to wait is told when it may ask again instead, and nothing
@@ -570,11 +580,16 @@ function Home() {
   const askKeyboard = !platformInfo.isMobile;
   // Without access this is today's flow exactly: the no-results scene shows as
   // it always has, and nothing here says otherwise.
-  const { eligible, hint: askHint } = deriveAskHint({
+  const {
+    eligible,
+    arrow,
+    hint: askHint,
+  } = deriveAskHint({
     applied: applied !== null,
     access: askAccess,
     progress: askProgress,
     couldAsk,
+    couldPress,
     keyboard: askKeyboard,
     cooldown,
   });
@@ -773,11 +788,7 @@ function Home() {
     // under the company page loading, as a slice judged then would.
     if (leaving) return;
     const text = (inputRef.current?.value ?? search).trim();
-    if (
-      askWordCount(text) < MIN_ASK_WORDS ||
-      [...text].length > MAX_QUESTION_CHARS
-    )
-      return;
+    if (!askableText(text)) return;
     if (navTimerRef.current) clearTimeout(navTimerRef.current);
     if (text !== search) {
       void navigate({
@@ -1018,7 +1029,7 @@ function Home() {
             }}
             onPillClick={onPillClick}
             onBlur={onPillDismiss}
-            askEnabled={eligible}
+            askEnabled={arrow}
             askMode={askMode}
             onAsk={onAsk}
             onEnter={onEnter}

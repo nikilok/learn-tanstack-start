@@ -213,22 +213,46 @@ describe('deriveAskHint', () => {
     access: 'open' as const,
     progress: { status: 'idle' } as const,
     couldAsk: true,
+    couldPress: true,
     keyboard: true,
   };
+  // "accountants in Leeds" lists companies named Accountants: Enter opens the top one, and only the arrow asks.
+  const rowsByName = { ...base, couldAsk: false };
 
   test('offers only while open, unapplied and askable', () => {
     expect(deriveAskHint(base)).toEqual({
       eligible: true,
+      arrow: true,
       hint: { status: 'eligible', keyboard: true },
     });
-    expect(deriveAskHint({ ...base, couldAsk: false })).toEqual({
+    expect(
+      deriveAskHint({ ...base, couldAsk: false, couldPress: false }),
+    ).toEqual({ eligible: false, arrow: false, hint: null });
+    expect(deriveAskHint({ ...base, access: 'off' })).toEqual({
       eligible: false,
+      arrow: false,
       hint: null,
     });
-    expect(deriveAskHint({ ...base, access: 'off' }).hint).toBeNull();
     expect(deriveAskHint({ ...base, applied: true })).toEqual({
       eligible: false,
+      arrow: false,
       hint: null,
+    });
+  });
+
+  test('a text with rows by name keeps the arrow: Enter is not offered, and the listing says nothing', () => {
+    expect(deriveAskHint(rowsByName)).toEqual({
+      eligible: false,
+      arrow: true,
+      hint: null,
+    });
+  });
+
+  test('the arrow goes with the text in the box: none for a text that cannot be asked, whatever the committed one found', () => {
+    expect(deriveAskHint({ ...base, couldPress: false })).toEqual({
+      eligible: true,
+      arrow: false,
+      hint: { status: 'eligible', keyboard: true },
     });
   });
 
@@ -236,9 +260,33 @@ describe('deriveAskHint', () => {
     expect(deriveAskHint({ ...base, progress: { status: 'pending' } })).toEqual(
       {
         eligible: false,
+        arrow: false,
         hint: { status: 'pending', keyboard: true },
       },
     );
+    expect(
+      deriveAskHint({ ...rowsByName, progress: { status: 'pending' } }).arrow,
+    ).toBe(false);
+  });
+
+  test('an answer that gave no listing over rows by name leaves the arrow standing: the rows say nothing of it', () => {
+    expect(
+      deriveAskHint({
+        ...rowsByName,
+        progress: { status: 'empty', reason: 'name' },
+      }),
+    ).toEqual({
+      eligible: false,
+      arrow: true,
+      hint: { status: 'empty', reason: 'name', keyboard: true },
+    });
+    expect(
+      deriveAskHint({ ...rowsByName, progress: { status: 'unavailable' } }),
+    ).toEqual({
+      eligible: false,
+      arrow: true,
+      hint: { status: 'unavailable', keyboard: true },
+    });
   });
 
   test('an empty or failed answer is explained before the text is offered again, and carries its reason', () => {
@@ -249,12 +297,14 @@ describe('deriveAskHint', () => {
       }),
     ).toEqual({
       eligible: true,
+      arrow: true,
       hint: { status: 'empty', reason: 'name', keyboard: true },
     });
     expect(
       deriveAskHint({ ...base, progress: { status: 'unavailable' } }),
     ).toEqual({
       eligible: true,
+      arrow: true,
       hint: { status: 'unavailable', keyboard: true },
     });
   });
@@ -286,24 +336,28 @@ describe('deriveAskHint', () => {
   test('a device waiting out a cooldown is offered nothing, and told when it ends where the offer would have stood', () => {
     expect(deriveAskHint({ ...base, cooldown: until })).toEqual({
       eligible: false,
+      arrow: false,
       hint: { status: 'cooldown', until, keyboard: true },
     });
   });
 
   test('a waiting device is told nothing where no offer would have stood, unless it just tried to ask', () => {
-    expect(
-      deriveAskHint({ ...base, couldAsk: false, cooldown: until }),
-    ).toEqual({ eligible: false, hint: null });
-    // A text with rows by name, asked from the hero's examples: the ask was not made, and says why.
+    // Rows by name: no arrow while it waits, and no notice over a name search.
+    expect(deriveAskHint({ ...rowsByName, cooldown: until })).toEqual({
+      eligible: false,
+      arrow: false,
+      hint: null,
+    });
+    // A text with rows by name, asked by the arrow or from the hero's examples: the ask was not made, and says why.
     expect(
       deriveAskHint({
-        ...base,
-        couldAsk: false,
+        ...rowsByName,
         progress: { status: 'cooldown' },
         cooldown: until,
       }),
     ).toEqual({
       eligible: false,
+      arrow: false,
       hint: { status: 'cooldown', until, keyboard: true },
     });
   });
@@ -329,16 +383,16 @@ describe('deriveAskHint', () => {
       deriveAskHint({ ...base, progress: { status: 'cooldown' } }),
     ).toEqual({
       eligible: true,
+      arrow: true,
       hint: { status: 'eligible', keyboard: true },
     });
     expect(
       deriveAskHint({
-        ...base,
-        couldAsk: false,
+        ...rowsByName,
         progress: { status: 'cooldown' },
         cooldown: null,
       }),
-    ).toEqual({ eligible: false, hint: null });
+    ).toEqual({ eligible: false, arrow: true, hint: null });
   });
 });
 

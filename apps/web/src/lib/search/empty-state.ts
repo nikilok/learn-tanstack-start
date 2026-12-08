@@ -40,8 +40,8 @@ export function sceneShown(s: {
 /**
  * Whether the listing is quiet for the ask: a question that runs has its
  * answer on the way, whatever the name search found for its text (one asked
- * from the hero's examples can have rows by name); the offer holds only while
- * the text has nothing by name or is still loading.
+ * by the box's arrow, or from the hero's examples, can have rows by name);
+ * the offer holds only while the text has nothing by name or is still loading.
  */
 export function quietListing(
   ask: Pick<AskHint, 'status'> | null,

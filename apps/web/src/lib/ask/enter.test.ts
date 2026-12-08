@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  arrowPress,
   enterIntent,
   enterOpensRow,
   keepEnter,
@@ -111,6 +112,32 @@ describe('submitPress', () => {
     let prevented = 0;
     submitPress({ preventDefault: () => prevented++ });
     expect(prevented).toBe(1);
+  });
+});
+
+describe('arrowPress', () => {
+  /** What a press did, in order. */
+  const press = (held: boolean, asks = true) => {
+    const did: string[] = [];
+    arrowPress({
+      held,
+      focusBox: () => did.push('focus'),
+      ...(asks ? { ask: () => did.push('ask') } : {}),
+    });
+    return did;
+  };
+
+  test('pressed by keyboard the arrow holds the focus: the box takes it back first, then the text is asked', () => {
+    expect(press(true)).toEqual(['focus', 'ask']);
+  });
+
+  test('clicked or tapped the arrow never held the focus: the text is asked and the focus is left alone, so a phone’s keyboard stays down', () => {
+    expect(press(false)).toEqual(['ask']);
+  });
+
+  test('an arrow with nobody to ask still hands the focus back', () => {
+    expect(press(true, false)).toEqual(['focus']);
+    expect(press(false, false)).toEqual([]);
   });
 });
 

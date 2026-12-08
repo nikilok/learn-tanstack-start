@@ -57,12 +57,7 @@ import {
   onCooldownKept,
   waitAfter,
 } from '../lib/ask/cooldown';
-import {
-  arrowOffered,
-  askableText,
-  askEligible,
-  extendsEmptyPrefix,
-} from '../lib/ask/eligibility';
+import { askableText, extendsEmptyPrefix } from '../lib/ask/eligibility';
 import {
   enterIntent,
   keepEnter,
@@ -79,6 +74,7 @@ import { ASK_PUBLIC } from '../lib/ask/public';
 import {
   type AskAccess,
   askBoxMode,
+  askOffers,
   askEntry,
   askEntryState,
   type AskProgress,
@@ -538,18 +534,15 @@ function Home() {
   // there while asking is public: whether the text found nothing is the
   // search's to say, and a search streamed with the document can settle
   // between the server's render and this one's hydration.
-  const askReady =
-    mounted && askAccess === 'open' && readiness.status !== 'off';
-  const couldAsk = askEligible({
-    confirmedEmpty: confirmedEmpty || holding,
-    text: search,
-    ready: askReady,
-    preview,
-  });
   // The arrow asks the text as the box holds it, whatever its name search finds.
-  const couldPress = arrowOffered({
-    text: liveQuery.trim(),
-    ready: askReady,
+  const { couldAsk, couldPress } = askOffers({
+    typed: liveQuery,
+    search,
+    confirmedEmpty,
+    holding,
+    mounted,
+    access: askAccess,
+    device: readiness.status,
     preview,
   });
   // The token is minted the first time Enter's offer would show, so Enter has

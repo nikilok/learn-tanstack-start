@@ -54,6 +54,20 @@ export function submitPress(
   onEnter?.();
 }
 
+/** The box's arrow pressed: the text is asked, the box taking the focus back first when the arrow held it (`held`: pressed by keyboard, and the arrow is about to go). A click or a tap never gives the arrow the focus, so neither moves it: a phone's keyboard stays down. */
+export function arrowPress({
+  held,
+  focusBox,
+  ask,
+}: {
+  held: boolean;
+  focusBox: () => void;
+  ask?: () => void;
+}): void {
+  if (held) focusBox();
+  ask?.();
+}
+
 /** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). */
 export function keepEnter(event: {
   key: string;

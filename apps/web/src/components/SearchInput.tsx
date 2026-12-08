@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { memo, useEffect, useRef } from 'react';
 
-import { keepEnter, submitPress } from '../lib/ask/enter';
+import { arrowPress, keepEnter, submitPress } from '../lib/ask/enter';
 import type { AskBoxMode } from '../lib/ask/session';
 import SearchIcon from './SearchIcon';
 
@@ -139,12 +139,13 @@ export default memo(function SearchInput({
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            // Pressed by keyboard, the arrow holds the focus and is about to go: the box takes it back.
-            if (document.activeElement === e.currentTarget)
-              inputRef.current?.focus({ preventScroll: true });
-            onAsk?.();
-          }}
+          onClick={(e) =>
+            arrowPress({
+              held: document.activeElement === e.currentTarget,
+              focusBox: () => inputRef.current?.focus({ preventScroll: true }),
+              ask: onAsk,
+            })
+          }
           // Enter on the arrow asks: the listing would open its highlighted row.
           onKeyDown={keepEnter}
           aria-label="Ask this as a question"

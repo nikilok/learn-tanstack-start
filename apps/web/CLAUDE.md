@@ -497,14 +497,16 @@ the mint, the plan and each further slice pass.
   preview and a known cooldown are learnt in the route's layout effect for the
   same reason, never in the first render (`lib/ask/at-mount.ts` decides what
   it learns). The offer to ask a typed text waits
-  for that effect too (`mounted` in `askReady`), open access or not: Enter's
+  for that effect too (`mounted` in `askOffers`), open access or not: Enter's
   offer rests on the name search having found nothing, and a search streamed
   with the document can settle between the server's render and hydration. The
   box's arrow waits with it, as the server renders none.
-- **The arrow and Enter ask by different rules** (`lib/ask/eligibility`). The
+- **The arrow and Enter ask by different rules** (`lib/ask/eligibility`, met
+  in `askOffers`, `lib/ask/session`). The
   box's arrow asks any text of three words or more, whatever its name search
   found or has yet to find (`arrowOffered`, on the text as the box holds it).
-  Enter asks only once that search has settled with nothing (`askEligible`):
+  Enter asks only once that search has settled with nothing (`askEligible`,
+  on the committed text):
   with rows by name it opens the highlighted one (`useResultsKeyboardNav`),
   and the first row is highlighted by default. Do not make Enter ask over
   rows: a long name plus Enter would ask in place of opening its top match.

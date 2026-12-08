@@ -8,9 +8,11 @@ import {
   type SearchUrlParams,
 } from '@ss/search-filters';
 
+import type { Readiness } from '../device/readiness';
 import { type AppliedAsk, parseApplied } from './applied-store';
 import type { AskRanking } from './ask-loader';
 import type { EmptyReason } from './ask-loader';
+import { arrowOffered, askEligible } from './eligibility';
 import { describeFilters, paramsKey } from './overlay';
 import type { AskTrade } from './trade';
 
@@ -133,9 +135,41 @@ export function reconcileApplied({
   return hasFilters && record ? 'discard' : 'keep';
 }
 
+/** What the box may offer for its text (lib/ask/eligibility): `couldPress` for the arrow, on the text as the box holds it (`typed`); `couldAsk` for Enter, on the committed `search` and its name search's verdict, which a text only adding to an empty one holds (`holding`). Neither before the document has mounted, with access closed, or on a device that will never have its key. */
+export function askOffers({
+  typed,
+  search,
+  confirmedEmpty,
+  holding,
+  mounted,
+  access,
+  device,
+  preview,
+}: {
+  typed: string;
+  search: string;
+  confirmedEmpty: boolean;
+  holding: boolean;
+  mounted: boolean;
+  access: AskAccess;
+  device: Readiness['status'];
+  preview: boolean;
+}): { couldAsk: boolean; couldPress: boolean } {
+  const ready = mounted && access === 'open' && device !== 'off';
+  return {
+    couldAsk: askEligible({
+      confirmedEmpty: confirmedEmpty || holding,
+      text: search,
+      ready,
+      preview,
+    }),
+    couldPress: arrowOffered({ text: typed.trim(), ready, preview }),
+  };
+}
+
 /**
  * Whether Enter asks (`eligible`, by `couldAsk`), whether the box shows its
- * arrow (`arrow`, by `couldPress`: lib/ask/eligibility), and what the
+ * arrow (`arrow`, by `couldPress`: `askOffers`), and what the
  * no-results message says.
  * An applied plan or closed access say nothing. A running ask outranks the
  * offer, and the ask's own empty or failed answer outranks it too, so the

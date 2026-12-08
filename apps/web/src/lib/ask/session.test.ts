@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { AppliedAsk } from './applied-store';
+import { MAX_QUESTION_CHARS } from './eligibility';
 import { paramsKey } from './overlay';
 import {
   askBoxMode,
   askEntry,
   askEntryState,
+  askOffers,
   listedRanking,
   deriveAskHint,
   nextEmptyPrefix,
@@ -204,6 +206,86 @@ describe('reconcileApplied', () => {
         record: plan,
       }),
     ).toBe('keep');
+  });
+});
+
+describe('askOffers', () => {
+  // A document that may ask, its box and its committed text agreeing on a question that found nothing by name.
+  const base = {
+    typed: 'companies working in the',
+    search: 'companies working in the',
+    confirmedEmpty: true,
+    holding: false,
+    mounted: true,
+    access: 'open' as const,
+    device: 'ready' as const,
+    preview: false,
+  };
+
+  test('a question that found nothing by name is offered both ways', () => {
+    expect(askOffers(base)).toEqual({ couldAsk: true, couldPress: true });
+  });
+
+  test('the arrow goes by the text as the box holds it, Enter by the committed text and its search', () => {
+    // A third word typed inside the debounce: "care homes" is still the committed text, and it has rows.
+    expect(
+      askOffers({
+        ...base,
+        typed: 'care homes in',
+        search: 'care homes',
+        confirmedEmpty: false,
+      }),
+    ).toEqual({ couldAsk: false, couldPress: true });
+    // The box cut back to two words inside the debounce: the committed question still found nothing.
+    expect(askOffers({ ...base, typed: 'companies working' })).toEqual({
+      couldAsk: true,
+      couldPress: false,
+    });
+  });
+
+  test('"accountants in leeds" lists companies named Accountants: the arrow stands, Enter is not offered', () => {
+    expect(
+      askOffers({
+        ...base,
+        typed: 'accountants in leeds',
+        search: 'accountants in leeds',
+        confirmedEmpty: false,
+      }),
+    ).toEqual({ couldAsk: false, couldPress: true });
+  });
+
+  test('the arrow reads the box’s text trimmed, as the press asks it', () => {
+    expect(askOffers({ ...base, typed: '  care homes in  ' }).couldPress).toBe(
+      true,
+    );
+    expect(askOffers({ ...base, typed: 'care homes   ' }).couldPress).toBe(
+      false,
+    );
+    // At the length cap, with a space typed after it.
+    const atCap = `a b ${'c'.repeat(MAX_QUESTION_CHARS - 4)}`;
+    expect(askOffers({ ...base, typed: `${atCap} ` }).couldPress).toBe(true);
+    expect(askOffers({ ...base, typed: `${atCap}c ` }).couldPress).toBe(false);
+  });
+
+  test('a text that only adds to an empty one holds Enter’s offer through its own search', () => {
+    const loading = { ...base, confirmedEmpty: false };
+    expect(askOffers(loading).couldAsk).toBe(false);
+    expect(askOffers({ ...loading, holding: true }).couldAsk).toBe(true);
+  });
+
+  test('neither is offered before the document has mounted, with access closed, on a device that will never have its key, or in the /download preview', () => {
+    const none = { couldAsk: false, couldPress: false };
+    expect(askOffers({ ...base, mounted: false })).toEqual(none);
+    expect(askOffers({ ...base, access: 'off' })).toEqual(none);
+    expect(askOffers({ ...base, device: 'off' })).toEqual(none);
+    expect(askOffers({ ...base, preview: true })).toEqual(none);
+  });
+
+  test('a device still deriving its key is offered: the key can arrive after the offer', () => {
+    expect(askOffers({ ...base, device: 'waiting' })).toEqual({
+      couldAsk: true,
+      couldPress: true,
+    });
   });
 });
 

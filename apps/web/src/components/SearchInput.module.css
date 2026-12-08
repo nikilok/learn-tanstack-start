@@ -57,8 +57,32 @@
   }
 }
 
+/* Ask arrow: the ring's spectrum around the button that starts a question. It turns once as the button appears, then holds. */
+.askButton::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  padding: 1.5px;
+  background: conic-gradient(from var(--ask-angle), var(--spectrum-stops));
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+  animation: ask-sweep 1.2s ease-out 1;
+}
+
+/* The arrow's tap area: 44px around the 28px ring, ending short of the clear button (SearchInput.tsx). */
+.askButton::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ring {
+  .ring,
+  .askButton::before {
     animation: none;
   }
 }

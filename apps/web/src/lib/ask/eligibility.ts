@@ -1,5 +1,6 @@
-// When a typed search may be asked as a question: after the name search it
-// ran has come back empty, and only then.
+// When a typed search may be asked as a question: by the box's arrow from
+// three words, whatever its name search found, and by Enter only after that
+// search has come back empty.
 
 /** A search shorter than this is never asked: one or two words are a name that is not on the register, not a description. */
 export const MIN_ASK_WORDS = 3;
@@ -28,12 +29,28 @@ export function extendsEmptyPrefix(
   );
 }
 
-/**
- * Whether the search box may offer to ask. `confirmedEmpty` is the name
- * search's settled verdict on exactly this `text`; `ready` says the offer can
- * be taken (access known open, or a device able to mint a token); the
- * /download preview never asks, as with every other call it stays out of.
- */
+/** Whether `text` is one the box can ask: at the word floor and within the length cap, in code points as the server counts them. */
+export function askableText(text: string): boolean {
+  return (
+    askWordCount(text) >= MIN_ASK_WORDS &&
+    [...text].length <= MAX_QUESTION_CHARS
+  );
+}
+
+/** Whether the box shows its arrow for `text`: one that can be asked, whatever its name search found or has yet to find. `ready` says the offer can be taken (access known open, or a device able to mint a token); the /download preview never asks. */
+export function arrowOffered({
+  text,
+  ready,
+  preview,
+}: {
+  text: string;
+  ready: boolean;
+  preview: boolean;
+}): boolean {
+  return ready && !preview && askableText(text);
+}
+
+/** Whether Enter asks the text: the arrow's rule, and the name search's settled verdict on exactly this `text` that nothing matched it (`confirmedEmpty`). With rows by name, Enter opens the highlighted one. */
 export function askEligible({
   confirmedEmpty,
   text,
@@ -45,11 +62,5 @@ export function askEligible({
   ready: boolean;
   preview: boolean;
 }): boolean {
-  return (
-    confirmedEmpty &&
-    ready &&
-    !preview &&
-    askWordCount(text) >= MIN_ASK_WORDS &&
-    [...text].length <= MAX_QUESTION_CHARS
-  );
+  return confirmedEmpty && arrowOffered({ text, ready, preview });
 }

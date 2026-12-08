@@ -351,8 +351,9 @@ export default function HmrcResults({
   // through the load of a text that only adds to the one it stood on. The
   // scene is for the ask's own empty answer, or a text that cannot be asked,
   // which is every text today's flow saw. A question that runs is quiet
-  // whatever its text found by name (one asked from the hero's examples can
-  // have rows): its answer is on the way (lib/search/empty-state).
+  // whatever its text found by name (one asked by the box's arrow, or from
+  // the hero's examples, can have rows): its answer is on the way
+  // (lib/search/empty-state).
   const quiet = quietListing(ask ?? null, {
     confirmedEmpty,
     loading: isLoading,

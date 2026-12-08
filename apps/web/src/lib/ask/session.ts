@@ -8,9 +8,11 @@ import {
   type SearchUrlParams,
 } from '@ss/search-filters';
 
+import type { Readiness } from '../device/readiness';
 import { type AppliedAsk, parseApplied } from './applied-store';
 import type { AskRanking } from './ask-loader';
 import type { EmptyReason } from './ask-loader';
+import { arrowOffered, askEligible } from './eligibility';
 import { describeFilters, paramsKey } from './overlay';
 import type { AskTrade } from './trade';
 
@@ -133,13 +135,47 @@ export function reconcileApplied({
   return hasFilters && record ? 'discard' : 'keep';
 }
 
+/** What the box may offer for its text (lib/ask/eligibility): `couldPress` for the arrow, on the text as the box holds it (`typed`); `couldAsk` for Enter, on the committed `search` and its name search's verdict, which a text only adding to an empty one holds (`holding`). Neither before the document has mounted, with access closed, or on a device that will never have its key. */
+export function askOffers({
+  typed,
+  search,
+  confirmedEmpty,
+  holding,
+  mounted,
+  access,
+  device,
+  preview,
+}: {
+  typed: string;
+  search: string;
+  confirmedEmpty: boolean;
+  holding: boolean;
+  mounted: boolean;
+  access: AskAccess;
+  device: Readiness['status'];
+  preview: boolean;
+}): { couldAsk: boolean; couldPress: boolean } {
+  const ready = mounted && access === 'open' && device !== 'off';
+  return {
+    couldAsk: askEligible({
+      confirmedEmpty: confirmedEmpty || holding,
+      text: search,
+      ready,
+      preview,
+    }),
+    couldPress: arrowOffered({ text: typed.trim(), ready, preview }),
+  };
+}
+
 /**
- * Whether the box offers to ask, and what the no-results message says. An
- * applied plan or closed access say nothing. A running ask outranks the
+ * Whether Enter asks (`eligible`, by `couldAsk`), whether the box shows its
+ * arrow (`arrow`, by `couldPress`: `askOffers`), and what the
+ * no-results message says.
+ * An applied plan or closed access say nothing. A running ask outranks the
  * offer, and the ask's own empty or failed answer outranks it too, so the
  * message explains the answer before the box offers the text again. A
  * device waiting out a cooldown (`cooldown`, the time it ends) is offered
- * nothing, and told when it may ask again wherever the offer would have
+ * nothing, and told when it may ask again wherever Enter's offer would have
  * stood or an ask was just tried.
  */
 export function deriveAskHint({
@@ -147,6 +183,7 @@ export function deriveAskHint({
   access,
   progress,
   couldAsk,
+  couldPress,
   keyboard,
   cooldown = null,
 }: {
@@ -154,23 +191,32 @@ export function deriveAskHint({
   access: AskAccess;
   progress: AskProgress;
   couldAsk: boolean;
+  couldPress: boolean;
   keyboard: boolean;
   cooldown?: number | null;
-}): { eligible: boolean; hint: AskHint | null } {
-  if (applied || access !== 'open') return { eligible: false, hint: null };
+}): { eligible: boolean; arrow: boolean; hint: AskHint | null } {
+  if (applied || access !== 'open')
+    return { eligible: false, arrow: false, hint: null };
   if (cooldown !== null)
     return {
       eligible: false,
+      arrow: false,
       hint:
         couldAsk || progress.status === 'cooldown'
           ? { status: 'cooldown', until: cooldown, keyboard }
           : null,
     };
-  const eligible = progress.status !== 'pending' && couldAsk;
+  const idle = progress.status !== 'pending';
+  const eligible = idle && couldAsk;
+  const arrow = idle && couldPress;
   // An ask not made for a cooldown that has since passed says nothing.
   if (progress.status !== 'idle' && progress.status !== 'cooldown')
-    return { eligible, hint: { ...progress, keyboard } };
-  return { eligible, hint: eligible ? { status: 'eligible', keyboard } : null };
+    return { eligible, arrow, hint: { ...progress, keyboard } };
+  return {
+    eligible,
+    arrow,
+    hint: eligible ? { status: 'eligible', keyboard } : null,
+  };
 }
 
 /** The mode the box shows: pending while a question runs, or a further slice of an applied plan's answer is judged; on while its plan is otherwise applied; else off. */

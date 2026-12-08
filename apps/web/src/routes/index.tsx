@@ -769,6 +769,9 @@ function Home() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [readiness]);
 
+  // Enter pressed before the offer: asked once the text's name search
+  // settles empty, as the offer would have; dropped when it does not.
+  const enterIntentRef = useRef<string | null>(null);
   /**
    * Asks the text the box holds, as Enter and the arrow do: commits it to
    * the URL first, debounce or not, so the URL and the
@@ -782,6 +785,8 @@ function Home() {
     if (leaving) return;
     const text = (inputRef.current?.value ?? search).trim();
     if (!askableText(text)) return;
+    // An ask serves a remembered press: left standing, it would ask again.
+    enterIntentRef.current = null;
     if (navTimerRef.current) clearTimeout(navTimerRef.current);
     if (text !== search) {
       void navigate({
@@ -810,9 +815,6 @@ function Home() {
     onAsk();
   };
 
-  // Enter pressed before the offer: asked once the text's name search
-  // settles empty, as the offer would have; dropped when it does not.
-  const enterIntentRef = useRef<string | null>(null);
   /** Enter in the box: asks while the box offers to; otherwise remembers the press while the text's search is still to settle (lib/ask/enter). */
   const onEnter = () => {
     const typed = inputRef.current?.value ?? '';

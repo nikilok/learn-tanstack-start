@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   arrowPress,
+  boxBlur,
   enterIntent,
   enterOpensRow,
   keepEnter,
@@ -112,6 +113,34 @@ describe('submitPress', () => {
     let prevented = 0;
     submitPress({ preventDefault: () => prevented++ });
     expect(prevented).toBe(1);
+  });
+});
+
+describe('boxBlur', () => {
+  // One of the box's own controls, and something outside it.
+  const arrow = {} as unknown as Node;
+  const outside = {} as unknown as Node;
+  const box = { contains: (node: Node | null) => node === arrow };
+  /** How often the box was left by a blur that took the focus to `to`. */
+  const left = (to: Node | null) => {
+    let times = 0;
+    boxBlur({ currentTarget: box, relatedTarget: to }, () => times++);
+    return times;
+  };
+
+  test('Tab from the text to the arrow stays in the box: a pinned box is not closed under the arrow', () => {
+    expect(left(arrow)).toBe(0);
+  });
+
+  test('the focus going outside the box, or nowhere, leaves it', () => {
+    expect(left(outside)).toBe(1);
+    expect(left(null)).toBe(1);
+  });
+
+  test('a box with nobody to tell is left quietly', () => {
+    expect(() =>
+      boxBlur({ currentTarget: box, relatedTarget: null }),
+    ).not.toThrow();
   });
 });
 

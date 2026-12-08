@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { memo, useEffect, useRef } from 'react';
 
-import { arrowPress, keepEnter, submitPress } from '../lib/ask/enter';
+import { arrowPress, boxBlur, keepEnter, submitPress } from '../lib/ask/enter';
 import type { AskBoxMode } from '../lib/ask/session';
 import SearchIcon from './SearchIcon';
 
@@ -12,7 +12,9 @@ import styles from './SearchInput.module.css';
  * plus imperative DOM sync so parent-driven re-renders don't disrupt in-flight
  * typing; `defaultValue` only re-syncs when the input isn't focused so external
  * search-param updates apply without clobbering the user. `autoFocus` fires
- * once, while `focus` re-focuses on every truthy transition. Submitting the
+ * once, while `focus` re-focuses on every truthy transition. `onBlur` fires
+ * when the focus leaves the box, not when it moves between the box's own
+ * controls. Submitting the
  * box (Enter, or a phone keyboard's search key) hands the press to `onEnter`
  * (the parent asks while it offers to, or remembers the press until it
  * does); while `askEnabled`, an arrow beside the clear button, ringed in the
@@ -101,6 +103,8 @@ export default memo(function SearchInput({
       method="dialog"
       noValidate
       onSubmit={(e) => submitPress(e, onEnter)}
+      // The box is left when the focus goes outside it, not when Tab moves it to the arrow or the clear button.
+      onBlur={(e) => boxBlur(e, onBlur)}
       className={`relative ${styles.inputWrapper}`}
     >
       <input
@@ -124,7 +128,6 @@ export default memo(function SearchInput({
           // Enter is the form's to submit: an IME's confirming Enter submits nothing.
           if (e.key === 'Escape') inputRef.current?.blur();
         }}
-        onBlur={onBlur}
         placeholder={placeholder}
         className={`relative w-full rounded-lg border border-(--sea-ink-soft)/20 bg-(--bg-base) px-4 py-3 ${askEnabled ? 'pr-[5.5rem]' : 'pr-10'} text-lg text-(--sea-ink) placeholder:text-(--sea-ink-soft)/50 focus:border-(--sea-ink-soft)/40 focus:ring-0 focus:outline-none ${styles.input}`}
       />
@@ -174,6 +177,8 @@ export default memo(function SearchInput({
           syncSearchButton();
           inputRef.current?.focus();
         }}
+        // Enter on the clear button clears: the listing would open its highlighted row.
+        onKeyDown={keepEnter}
         aria-label="Clear search"
         className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink)"
       >

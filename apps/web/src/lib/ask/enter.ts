@@ -54,6 +54,18 @@ export function submitPress(
   onEnter?.();
 }
 
+/** A blur inside the box: the box is left only when the focus goes outside it, so a move between its own controls (the text, the arrow, the clear button) keeps a pinned box open. */
+export function boxBlur(
+  event: {
+    currentTarget: { contains: (node: Node | null) => boolean };
+    relatedTarget: EventTarget | null;
+  },
+  onLeave?: () => void,
+): void {
+  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+    onLeave?.();
+}
+
 /** The box's arrow pressed: the text is asked, the box taking the focus back first when the arrow held it (`held`: pressed by keyboard, and the arrow is about to go). A click or a tap never gives the arrow the focus, so neither moves it: a phone's keyboard stays down. */
 export function arrowPress({
   held,

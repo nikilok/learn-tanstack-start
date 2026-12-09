@@ -54,6 +54,39 @@ export function submitPress(
   onEnter?.();
 }
 
+/** What a key press carries, as the ask shortcut reads it. */
+type KeyPress = {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  repeat?: boolean;
+  nativeEvent?: { isComposing?: boolean };
+};
+
+/** Whether a key press is the ask shortcut: Enter with ⌘ or Ctrl and no other modifier. A held key repeating is not, nor an IME's confirming Enter. */
+export function isAskShortcut(press: KeyPress): boolean {
+  return (
+    press.key === 'Enter' &&
+    (press.metaKey || press.ctrlKey) &&
+    !press.altKey &&
+    !press.shiftKey &&
+    !press.repeat &&
+    !press.nativeEvent?.isComposing
+  );
+}
+
+/** The ask shortcut pressed in the box: never the box's own submit, which is plain Enter's, and the text is asked where the arrow is offered (`ask`). Any other key passes. */
+export function shortcutPress(
+  press: KeyPress & { preventDefault: () => void },
+  ask?: () => void,
+): void {
+  if (!isAskShortcut(press)) return;
+  press.preventDefault();
+  ask?.();
+}
+
 /** A blur inside the box: the box is left only when the focus goes outside it, so a move between its own controls (the text, the arrow, the clear button) keeps a pinned box open. */
 export function boxBlur(
   event: {
@@ -80,10 +113,13 @@ export function arrowPress({
   ask?.();
 }
 
-/** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). */
+/** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). Enter with ⌘ or Ctrl passes: the listing leaves it alone, and the box reads it as its ask shortcut. */
 export function keepEnter(event: {
   key: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
   stopPropagation: () => void;
 }): void {
-  if (event.key === 'Enter') event.stopPropagation();
+  if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey)
+    event.stopPropagation();
 }

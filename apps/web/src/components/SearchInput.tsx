@@ -1,11 +1,26 @@
 import type { RefObject } from 'react';
 import { memo, useEffect, useRef } from 'react';
 
-import { arrowPress, boxBlur, keepEnter, submitPress } from '../lib/ask/enter';
+import {
+  arrowPress,
+  boxBlur,
+  keepEnter,
+  shortcutPress,
+  submitPress,
+} from '../lib/ask/enter';
 import type { AskBoxMode } from '../lib/ask/session';
 import SearchIcon from './SearchIcon';
 
 import styles from './SearchInput.module.css';
+
+/** The text's right padding for what the box shows beside it: the clear button alone, the arrow too, and from sm up the shortcut's key caps (wider for `Ctrl` than for `⌘`). */
+function askPadding(askEnabled: boolean, askShortcut: string | null): string {
+  if (!askEnabled) return 'pr-10';
+  if (askShortcut === null) return 'pr-[5.5rem]';
+  return askShortcut.length > 1
+    ? 'pr-[5.5rem] sm:pr-[10.25rem]'
+    : 'pr-[5.5rem] sm:pr-[9rem]';
+}
 
 /**
  * Uncontrolled text input with integrated clear/search affordances. Uses a ref
@@ -18,7 +33,9 @@ import styles from './SearchInput.module.css';
  * box (Enter, or a phone keyboard's search key) hands the press to `onEnter`
  * (the parent asks while it offers to, or remembers the press until it
  * does); while `askEnabled`, an arrow beside the clear button, ringed in the
- * spectrum, hands the text to `onAsk`, rows listed or not. `askMode` wears
+ * spectrum, hands the text to `onAsk`, rows listed or not, and so does ⌘ or
+ * Ctrl with Enter in the box, shown as key caps left of the arrow where
+ * `askShortcut` names the modifier (a keyboard's device). `askMode` wears
  * the spectrum ring: turning while a question runs, steady while its plan is
  * applied.
  */
@@ -31,6 +48,7 @@ export default memo(function SearchInput({
   autoFocus,
   focus,
   askEnabled = false,
+  askShortcut = null,
   askMode = 'off',
   onAsk,
   onEnter,
@@ -43,6 +61,8 @@ export default memo(function SearchInput({
   autoFocus?: boolean;
   focus?: boolean;
   askEnabled?: boolean;
+  /** The ask shortcut's modifier as a key cap (`⌘` or `Ctrl`), or null where no keyboard drives the box. */
+  askShortcut?: string | null;
   askMode?: AskBoxMode;
   onAsk?: () => void;
   onEnter?: () => void;
@@ -97,6 +117,16 @@ export default memo(function SearchInput({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultValue]);
 
+  // The text stops short of what sits right of it: the clear button, the arrow's tap area, and from sm up the shortcut's key caps.
+  const padRight = askPadding(askEnabled, askShortcut);
+  /** Asks by the shortcut from wherever in the box the focus is: a button holding it hands it back to the text first. */
+  const askFromBox = () =>
+    arrowPress({
+      held: document.activeElement !== inputRef.current,
+      focusBox: () => inputRef.current?.focus({ preventScroll: true }),
+      ask: onAsk,
+    });
+
   return (
     <form
       // With no dialog around it, a submit before the script loads does nothing.
@@ -105,6 +135,8 @@ export default memo(function SearchInput({
       onSubmit={(e) => submitPress(e, onEnter)}
       // The box is left when the focus goes outside it, not when Tab moves it to the arrow or the clear button.
       onBlur={(e) => boxBlur(e, onBlur)}
+      // ⌘ or Ctrl with Enter asks where the arrow is offered, and never submits the box.
+      onKeyDown={(e) => shortcutPress(e, askEnabled ? askFromBox : undefined)}
       className={`relative ${styles.inputWrapper}`}
     >
       <input
@@ -129,7 +161,7 @@ export default memo(function SearchInput({
           if (e.key === 'Escape') inputRef.current?.blur();
         }}
         placeholder={placeholder}
-        className={`relative w-full rounded-lg border border-(--sea-ink-soft)/20 bg-(--bg-base) px-4 py-3 ${askEnabled ? 'pr-[5.5rem]' : 'pr-10'} text-lg text-(--sea-ink) placeholder:text-(--sea-ink-soft)/50 focus:border-(--sea-ink-soft)/40 focus:ring-0 focus:outline-none ${styles.input}`}
+        className={`relative w-full rounded-lg border border-(--sea-ink-soft)/20 bg-(--bg-base) px-4 py-3 ${padRight} text-lg text-(--sea-ink) placeholder:text-(--sea-ink-soft)/50 focus:border-(--sea-ink-soft)/40 focus:ring-0 focus:outline-none ${styles.input}`}
       />
       {/* Ask ring: turns while the question runs, holds while its plan is applied */}
       <span
@@ -137,6 +169,16 @@ export default memo(function SearchInput({
         className={styles.ring}
         data-ask={askMode === 'off' ? undefined : askMode}
       />
+      {/* The ask shortcut's key caps, left of the arrow, from sm up */}
+      {askEnabled && askShortcut !== null && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-1/2 right-[6rem] hidden -translate-y-1/2 items-center gap-0.5 text-sm sm:flex ${styles.askKeys}`}
+        >
+          <kbd>{askShortcut}</kbd>
+          <kbd>↵</kbd>
+        </span>
+      )}
       {/* Ask button — left of the clear button while the text can be asked; its offset, its tap area (module CSS) and the text's right padding move together */}
       {askEnabled && (
         <button
@@ -152,6 +194,7 @@ export default memo(function SearchInput({
           // Enter on the arrow asks: the listing would open its highlighted row.
           onKeyDown={keepEnter}
           aria-label="Ask this as a question"
+          aria-keyshortcuts="Meta+Enter Control+Enter"
           className={`absolute top-1/2 right-[3.25rem] -translate-y-1/2 rounded-full p-1 text-(--sea-ink-soft) transition hover:text-(--sea-ink) ${styles.askButton}`}
         >
           <svg

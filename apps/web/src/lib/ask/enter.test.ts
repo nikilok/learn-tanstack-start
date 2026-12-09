@@ -5,9 +5,11 @@ import {
   boxBlur,
   enterIntent,
   enterOpensRow,
+  isAskShortcut,
   keepEnter,
   offerStands,
   settleEnterIntent,
+  shortcutPress,
   submitPress,
 } from './enter';
 
@@ -116,6 +118,62 @@ describe('submitPress', () => {
   });
 });
 
+describe('the ask shortcut', () => {
+  const plain = {
+    key: 'Enter',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
+  const cmd = { ...plain, metaKey: true };
+  const ctrl = { ...plain, ctrlKey: true };
+
+  test('Enter with ⌘ or with Ctrl is the shortcut', () => {
+    expect(isAskShortcut(cmd)).toBe(true);
+    expect(isAskShortcut(ctrl)).toBe(true);
+  });
+
+  test('plain Enter is not: it opens the highlighted row, or submits the box', () => {
+    expect(isAskShortcut(plain)).toBe(false);
+  });
+
+  test('another key, another modifier beside it, a held key repeating or an IME’s confirming Enter is not', () => {
+    expect(isAskShortcut({ ...cmd, key: 'k' })).toBe(false);
+    expect(isAskShortcut({ ...cmd, shiftKey: true })).toBe(false);
+    expect(isAskShortcut({ ...ctrl, altKey: true })).toBe(false);
+    expect(isAskShortcut({ ...cmd, repeat: true })).toBe(false);
+    expect(isAskShortcut({ ...ctrl, nativeEvent: { isComposing: true } })).toBe(
+      false,
+    );
+  });
+
+  /** What a press in the box did: how often the browser's own action was stopped, and how often the text was asked. */
+  const press = (keys: typeof plain, offered = true) => {
+    let prevented = 0;
+    let asked = 0;
+    shortcutPress(
+      { ...keys, preventDefault: () => prevented++ },
+      offered ? () => asked++ : undefined,
+    );
+    return { prevented, asked };
+  };
+
+  test('pressed where the arrow is offered, it asks once and never submits the box as Enter would', () => {
+    expect(press(cmd)).toEqual({ prevented: 1, asked: 1 });
+    expect(press(ctrl)).toEqual({ prevented: 1, asked: 1 });
+  });
+
+  test('pressed with no arrow offered, it asks nothing and still is not a plain Enter', () => {
+    expect(press(cmd, false)).toEqual({ prevented: 1, asked: 0 });
+  });
+
+  test('plain Enter and every other key pass untouched', () => {
+    expect(press(plain)).toEqual({ prevented: 0, asked: 0 });
+    expect(press({ ...cmd, key: 'k' })).toEqual({ prevented: 0, asked: 0 });
+  });
+});
+
 describe('boxBlur', () => {
   // One of the box's own controls, and something outside it.
   const arrow = {} as unknown as Node;
@@ -178,5 +236,25 @@ describe('keepEnter', () => {
     keepEnter({ key: 'ArrowDown', stopPropagation: () => stopped++ });
     keepEnter({ key: ' ', stopPropagation: () => stopped++ });
     expect(stopped).toBe(1);
+  });
+
+  test('Enter with ⌘ or Ctrl passes: on the arrow or the clear button it must reach the box, which asks by it', () => {
+    let stopped = 0;
+    const stopPropagation = () => stopped++;
+    keepEnter({ key: 'Enter', metaKey: true, stopPropagation });
+    keepEnter({ key: 'Enter', ctrlKey: true, stopPropagation });
+    expect(stopped).toBe(0);
+    // And the box asks by the very press the guard let through.
+    let asked = 0;
+    const press = {
+      key: 'Enter',
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    };
+    keepEnter({ ...press, stopPropagation });
+    shortcutPress({ ...press, preventDefault: () => {} }, () => asked++);
+    expect({ stopped, asked }).toEqual({ stopped: 0, asked: 1 });
   });
 });

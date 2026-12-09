@@ -80,6 +80,11 @@
   border-radius: 9999px;
 }
 
+/* The ask shortcut's key caps, quieter than the text they sit beside. */
+.askKeys kbd {
+  color: var(--sea-ink-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ring,
   .askButton::before {

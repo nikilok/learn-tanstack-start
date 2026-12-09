@@ -510,6 +510,10 @@ the mint, the plan and each further slice pass.
   with rows by name it opens the highlighted one (`useResultsKeyboardNav`),
   and the first row is highlighted by default. Do not make Enter ask over
   rows: a long name plus Enter would ask in place of opening its top match.
+  ⌘ or Ctrl with Enter is the arrow's key, pressed in the box (`shortcutPress`,
+  `lib/ask/enter`): it asks wherever the arrow is offered, is never the box's
+  own submit, and its key caps sit left of the arrow where a keyboard drives
+  the box.
   The token is still minted where Enter's offer shows, not where the arrow
   does: an arrow pressed over rows mints as it asks, so a name search alone
   never mints. An ask over rows that gives no listing adds no line above

@@ -50,6 +50,11 @@ export function parsePlatform(ua: string): {
   return { platform, isMobile };
 }
 
+/** The platform's shortcut modifier as a key cap: `⌘` on macOS, `Ctrl` everywhere else. */
+export function getModifierLabel(platform: Platform): string {
+  return platform === 'mac' ? '⌘' : 'Ctrl';
+}
+
 /**
  * Return the platform-appropriate keyboard-shortcut label for the search
  * input — `⌘K` on macOS, `Ctrl+K` everywhere else.

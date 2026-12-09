@@ -1,7 +1,11 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { getShortcutLabel, type Platform } from '../hooks/usePlatform';
+import {
+  getModifierLabel,
+  getShortcutLabel,
+  type Platform,
+} from '../hooks/usePlatform';
 import { useRotatingPlaceholder } from '../hooks/useRotatingPlaceholder';
 import type { AskBoxMode } from '../lib/ask/session';
 import { shouldAutoFocusSearch } from '../lib/search/autofocus';
@@ -125,6 +129,7 @@ export default function SearchBar({
           onBlur={isStuck ? onBlur : undefined}
           placeholder={placeholder}
           askEnabled={askEnabled}
+          askShortcut={isMobile ? null : getModifierLabel(platform)}
           askMode={askMode}
           onAsk={onAsk}
           onEnter={onEnter}

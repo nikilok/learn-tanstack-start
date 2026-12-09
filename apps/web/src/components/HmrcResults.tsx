@@ -82,7 +82,7 @@ export default function HmrcResults({
   search: string;
   filtersActive?: boolean;
   data: SponsorResultsData;
-  /** Whether Enter opens the highlighted row: off where a touch keyboard's Enter is the search box's to submit. */
+  /** Whether Enter opens the highlighted row: off where a touch keyboard's Enter is the search box's to submit, and while the rows are left from an earlier text (lib/ask/enter). */
   enterOpens?: boolean;
   /** What the no-results message says about asking the text (lib/ask/session), when the parent has something to say. */
   ask?: AskHint | null;

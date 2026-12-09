@@ -40,6 +40,19 @@ export function offerStands(
   return eligible && typed.trim() === search.trim();
 }
 
+/** Whether the listing takes Enter at all: where a keyboard drives it, and only while its rows are for the text the box holds. Typed on since, the rows are left from the earlier text until the new one is committed, and Enter is the box's. */
+export function listTakesEnter({
+  keyboard,
+  typed,
+  search,
+}: {
+  keyboard: boolean;
+  typed: string;
+  search: string;
+}): boolean {
+  return keyboard && typed.trim() === search.trim();
+}
+
 /** Whether the listing opens its highlighted row on Enter: only where a keyboard drives the list. A touch keyboard's Enter is the box's alone, to submit. */
 export function enterOpensRow(highlighted: number, keyboard: boolean): boolean {
   return keyboard && highlighted >= 0;

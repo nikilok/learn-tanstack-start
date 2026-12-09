@@ -7,6 +7,7 @@ import {
   enterOpensRow,
   isAskShortcut,
   keepEnter,
+  listTakesEnter,
   offerStands,
   settleEnterIntent,
   shortcutPress,
@@ -85,6 +86,49 @@ describe('offerStands', () => {
       false,
     );
     expect(offerStands(TEXT, { search: TEXT, eligible: false })).toBe(false);
+  });
+});
+
+describe('listTakesEnter', () => {
+  const keyboard = true;
+
+  test('"care homes" is listed and " in leeds" typed on: until that text is committed the rows are the earlier text’s, and Enter opens none of them', () => {
+    const listed = { keyboard, typed: 'care homes', search: 'care homes' };
+    expect(listTakesEnter(listed)).toBe(true);
+    const typedOn = { ...listed, typed: 'care homes in leeds' };
+    expect(listTakesEnter(typedOn)).toBe(false);
+    // The top row is highlighted all the while: it is the text that decides.
+    expect(enterOpensRow(0, listTakesEnter(typedOn))).toBe(false);
+    // Committed, the rows are this text's own again.
+    expect(
+      enterOpensRow(0, listTakesEnter({ ...typedOn, search: typedOn.typed })),
+    ).toBe(true);
+  });
+
+  test('a text cut back is as stale as one typed on', () => {
+    expect(
+      listTakesEnter({ keyboard, typed: 'care', search: 'care homes' }),
+    ).toBe(false);
+  });
+
+  test('a space typed after the committed text leaves the rows its own', () => {
+    expect(
+      listTakesEnter({ keyboard, typed: 'care homes ', search: 'care homes' }),
+    ).toBe(true);
+  });
+
+  test('a question’s listing, or a filter set with no text, has an empty box and an empty committed text: the rows are current', () => {
+    expect(listTakesEnter({ keyboard, typed: '', search: '' })).toBe(true);
+  });
+
+  test('a touch keyboard’s Enter is never the list’s, whatever the text', () => {
+    expect(
+      listTakesEnter({
+        keyboard: false,
+        typed: 'care homes',
+        search: 'care homes',
+      }),
+    ).toBe(false);
   });
 });
 

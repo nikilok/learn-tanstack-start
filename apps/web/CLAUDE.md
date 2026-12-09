@@ -510,6 +510,9 @@ the mint, the plan and each further slice pass.
   with rows by name it opens the highlighted one (`useResultsKeyboardNav`),
   and the first row is highlighted by default. Do not make Enter ask over
   rows: a long name plus Enter would ask in place of opening its top match.
+  Enter opens a row only while the rows are for the text the box holds
+  (`listTakesEnter`, `lib/ask/enter`): typed on since, they are the earlier
+  text's until the new one is committed, and Enter is the box's.
   ⌘ or Ctrl with Enter is the arrow's key, pressed in the box (`shortcutPress`,
   `lib/ask/enter`): it asks wherever the arrow is offered, is never the box's
   own submit, and its key caps sit left of the arrow where a keyboard drives

@@ -61,6 +61,7 @@ import { askableText, extendsEmptyPrefix } from '../lib/ask/eligibility';
 import {
   enterIntent,
   keepEnter,
+  listTakesEnter,
   offerStands,
   settleEnterIntent,
 } from '../lib/ask/enter';
@@ -1107,7 +1108,11 @@ function Home() {
               filtersActive={listingMode}
               data={resultsData}
               ask={askHint}
-              enterOpens={askKeyboard}
+              enterOpens={listTakesEnter({
+                keyboard: askKeyboard,
+                typed: liveQuery,
+                search,
+              })}
               listingKey={
                 ranking
                   ? `${urlParamsKey}|${ranking.span}|${ranking.tranches[0]?.[0] ?? ''}`

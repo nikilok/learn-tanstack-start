@@ -25,7 +25,8 @@ function nudgeBelowStickyHeader(index: number) {
  * highlight through the rows (clamped at the ends), Enter activates the
  * highlighted row so TanStack Router's viewTransition click handler runs
  * unchanged, unless `enterOpens` is off: a touch keyboard's Enter is left to
- * the search box. Works whether or not the search input is focused — arrows are
+ * the search box, and so is Enter pressed while the rows are left from an
+ * earlier text. Works whether or not the search input is focused — arrows are
  * consumed globally as long as there are results. Real pointer movement also
  * sets the highlight to whichever row the cursor is over, so keyboard and
  * mouse can interleave: highlight follows the input device. Highlight resets

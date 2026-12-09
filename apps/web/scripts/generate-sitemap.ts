@@ -85,6 +85,9 @@ ${Array.from(
     <loc>${BASE_URL}/privacy</loc>
   </url>
   <url>
+    <loc>${BASE_URL}/terms</loc>
+  </url>
+  <url>
     <loc>${BASE_URL}/download</loc>
   </url>
   <url>

@@ -83,8 +83,25 @@ describe('robots.txt', () => {
       for (const path of PATHS) expect(allowed(ROBOTS, agent, path)).toBe(true);
   });
 
-  test('Google-Extended and Applebot-Extended opt the whole site out of AI training', () => {
-    for (const agent of ['Google-Extended', 'Applebot-Extended', 'GPTBot'])
+  test('assistants and AI search may fetch every page', () => {
+    for (const agent of [
+      'Claude-User',
+      'Claude-SearchBot',
+      'ChatGPT-User',
+      'OAI-SearchBot',
+      'PerplexityBot',
+    ])
+      for (const path of PATHS) expect(allowed(ROBOTS, agent, path)).toBe(true);
+  });
+
+  test('AI training tokens and crawlers are refused the whole site', () => {
+    for (const agent of [
+      'Google-Extended',
+      'Applebot-Extended',
+      'GPTBot',
+      'ClaudeBot',
+      'CCBot',
+    ])
       for (const path of PATHS)
         expect(allowed(ROBOTS, agent, path)).toBe(false);
   });

@@ -16,6 +16,16 @@ Allow: /
 User-agent: GPTBot
 Disallow: /
 
+# Common Crawl's corpus is a common source of AI training data.
+User-agent: CCBot
+Disallow: /
+
+# ClaudeBot is Anthropic's training crawler. It honours robots.txt, so it is asked here and not
+# refused at the edge. Claude-User (pages fetched because someone asked Claude) and
+# Claude-SearchBot (search) are separate agents, and stay welcome.
+User-agent: ClaudeBot
+Disallow: /
+
 # Google-Extended and Applebot-Extended are usage tokens, not crawlers: they send no requests of
 # their own, and Googlebot and Applebot keep crawling for search. They opt the pages out of training
 # Google's foundation models and grounding its AI products outside Search, and out of training

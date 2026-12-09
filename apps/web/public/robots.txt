@@ -16,6 +16,17 @@ Allow: /
 User-agent: GPTBot
 Disallow: /
 
+# Google-Extended and Applebot-Extended are usage tokens, not crawlers: they send no requests of
+# their own, and Googlebot and Applebot keep crawling for search. They opt the pages out of training
+# Google's foundation models and grounding its AI products outside Search, and out of training
+# Apple's general-purpose foundation models. Neither covers every use: Google's token leaves out
+# spam, abuse and security models, among others. There is nothing for the edge to deny.
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
 # --- AI crawlers that do not identify an operator in their user agent ---
 # ShapBot is operated by Parallel (parallel.ai); opt-out is support@parallel.ai, no public form.
 User-agent: ShapBot

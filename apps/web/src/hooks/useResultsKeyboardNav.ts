@@ -20,13 +20,16 @@ function nudgeBelowStickyHeader(index: number) {
   }
 }
 
+/** A list whose rows Enter may always open. */
+const always = () => true;
+
 /**
  * Keyboard navigation for the search results list. ArrowDown/ArrowUp move a
  * highlight through the rows (clamped at the ends), Enter activates the
  * highlighted row so TanStack Router's viewTransition click handler runs
- * unchanged, unless `enterOpens` is off: a touch keyboard's Enter is left to
- * the search box, and so is Enter pressed while the rows are left from an
- * earlier text. Works whether or not the search input is focused — arrows are
+ * unchanged, unless `enterOpens`, asked at the press, says no: a touch
+ * keyboard's Enter is left to the search box, and so is Enter pressed while
+ * the rows are not for the text the box shows. Works whether or not the search input is focused — arrows are
  * consumed globally as long as there are results. Real pointer movement also
  * sets the highlight to whichever row the cursor is over, so keyboard and
  * mouse can interleave: highlight follows the input device. Highlight resets
@@ -36,12 +39,12 @@ export function useResultsKeyboardNav({
   count,
   virtualizer,
   onActivate,
-  enterOpens = true,
+  enterOpens = always,
 }: {
   count: number;
   virtualizer: Virtualizer<Window, Element>;
   onActivate: (index: number) => void;
-  enterOpens?: boolean;
+  enterOpens?: () => boolean;
 }) {
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   // Accumulated lens rotation: each step adds (or subtracts) the per-step
@@ -107,7 +110,7 @@ export function useResultsKeyboardNav({
         }
       } else if (
         e.key === 'Enter' &&
-        enterOpensRow(s.highlightedIndex, s.enterOpens)
+        enterOpensRow(s.highlightedIndex, s.enterOpens())
       ) {
         e.preventDefault();
         s.onActivate(s.highlightedIndex);

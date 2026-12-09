@@ -77,6 +77,7 @@ import {
   askBoxMode,
   askOffers,
   askEntry,
+  boxShows,
   askEntryState,
   type AskProgress,
   listedRanking,
@@ -929,6 +930,8 @@ function Home() {
   // mode) it garbles the rotating placeholder on iOS Safari (see CLAUDE.md).
   const hasQueryText =
     liveQuery.length > 0 || search.length > 0 || applied !== null;
+  // The text the box is given to show, and the listing's rows are for.
+  const shown = boxShows(applied, search);
 
   return (
     <main className="page-wrap min-h-[50vh] px-4 py-16">
@@ -977,7 +980,7 @@ function Home() {
           }`}
         >
           <SearchBar
-            search={applied?.text ?? search}
+            search={shown}
             isStuck={isStuck}
             ready={ready}
             pillClicked={pillClicked}
@@ -1108,11 +1111,14 @@ function Home() {
               filtersActive={listingMode}
               data={resultsData}
               ask={askHint}
-              enterOpens={listTakesEnter({
-                keyboard: askKeyboard,
-                typed: liveQuery,
-                search,
-              })}
+              enterOpens={() =>
+                listTakesEnter({
+                  keyboard: askKeyboard,
+                  // Read from the box at the press: a Back can change the committed text under a focused box.
+                  typed: inputRef.current?.value ?? shown,
+                  search: shown,
+                })
+              }
               listingKey={
                 ranking
                   ? `${urlParamsKey}|${ranking.span}|${ranking.tranches[0]?.[0] ?? ''}`

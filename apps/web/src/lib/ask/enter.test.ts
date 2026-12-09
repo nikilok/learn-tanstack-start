@@ -117,8 +117,25 @@ describe('listTakesEnter', () => {
     ).toBe(true);
   });
 
-  test('a question’s listing, or a filter set with no text, has an empty box and an empty committed text: the rows are current', () => {
+  test('a filter set with no text has an empty box and lists for no text: the rows are current', () => {
     expect(listTakesEnter({ keyboard, typed: '', search: '' })).toBe(true);
+  });
+
+  test('a question’s answer is listed for the question the box shows, so Enter opens its rows', () => {
+    const question = 'accountants in leeds';
+    expect(
+      listTakesEnter({ keyboard, typed: question, search: question }),
+    ).toBe(true);
+    // Typed on since: the answer is the earlier question's.
+    expect(
+      listTakesEnter({ keyboard, typed: `${question} city`, search: question }),
+    ).toBe(false);
+  });
+
+  test('Back under a focused box lists "care homes" while the box still shows "nursing": Enter opens none of those rows', () => {
+    expect(
+      listTakesEnter({ keyboard, typed: 'nursing', search: 'care homes' }),
+    ).toBe(false);
   });
 
   test('a touch keyboard’s Enter is never the list’s, whatever the text', () => {

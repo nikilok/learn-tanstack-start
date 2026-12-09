@@ -470,6 +470,51 @@ describe('the wait a refused view is told', () => {
     expect(views(store, networkSubject('page', NETWORK))).toBe(3);
   });
 
+  test('is a narrower total’s where another request of the session brought that one to its allowance meanwhile', async () => {
+    const store = usage();
+    const wide = { session: 2, device: null, network: 2 };
+    const other = request(store, {
+      allowances: wide,
+      session: { device: OTHER_DEVICE, scope: SCOPE },
+    });
+    // Another device brings the network to its allowance at the start.
+    await admitView('page', other.deps);
+    await admitView('page', other.deps);
+    // One request of the session is counted on its own total a second later, and held before its network's.
+    store.clock.now = START + 1000;
+    const held = request(store, { allowances: wide });
+    let reach = () => {};
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const count = held.deps.count;
+    held.deps.count = async (subject, allowance) => {
+      if (subject === networkSubject('page', NETWORK)) {
+        reach();
+        await released;
+      }
+      return count(subject, allowance);
+    };
+    const first = admitView('page', held.deps);
+    await reached;
+    // Meanwhile a second request of the same session brings the session's own total to its allowance.
+    store.clock.now = START + 2000;
+    expect(
+      await admitView('page', request(store, { allowances: wide }).deps),
+    ).toEqual({ status: 'limited', until: START + 2000 + DAY_MS });
+    // The held request counted the session's total before that, short of its allowance: it is told the same wait.
+    release();
+    expect(await first).toEqual({
+      status: 'limited',
+      until: START + 2000 + DAY_MS,
+    });
+    expect(views(store, sessionSubject('page', NETWORK, DEVICE))).toBe(2);
+  });
+
   test('is the refusing total’s own where another’s cannot be read, which is said', async () => {
     const { first } = await bothWaiting();
     first.deps.cooling = async () => {

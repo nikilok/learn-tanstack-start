@@ -6,6 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '../db.server';
 import { pageExtras } from '../lib/company/extras';
 import {
+  companyExtrasCache,
   createExtrasLoader,
   type ExtrasPage,
   type ExtrasResponse,
@@ -21,7 +22,6 @@ import { deviceKey, TOKEN_MAX_LENGTH } from '../lib/device/rpc-input';
 import { isSuspended } from '../lib/device/suspended.server';
 import { issueToken, tokenMatches } from '../lib/device/token.server';
 import { admitRequestView } from '../lib/page-limit/admit.server';
-import { PAGE_KEPT_MS } from '../lib/page-limit/limit';
 import { websiteLinkSql } from '../lib/websites/link-url';
 import { publishableWebsiteGate } from '../lib/websites/publishable';
 import { setRpcCacheControl } from './cache-headers';
@@ -124,7 +124,7 @@ const loadExtras = createExtrasLoader(
     getCompanyExtras({ data: { slug, slugIds, companyNumber, key, token } }),
 );
 
-/** React Query options for a page's extras: idle until `key` is known, then loaded once per page and kept as long as the page itself is (`PAGE_KEPT_MS`), so a return to the page loads them no second time. A failed load retries once, and again on reconnect or revisit, but not on every tab focus. */
+/** React Query options for a page's extras: idle until `key` is known, then loaded once per page and kept as `companyExtrasCache` says: as long as the page itself, so a return to the page loads them no second time, with a refusal asked again after a while. A failed load retries once, and again on reconnect or revisit, but not on every tab focus. */
 export const companyExtrasQueryOptions = (
   page: ExtrasPage,
   key: string | null,
@@ -132,8 +132,7 @@ export const companyExtrasQueryOptions = (
   queryOptions({
     queryKey: ['company-extras', page.slug, page.companyNumber, page.slugIds],
     queryFn: key === null ? skipToken : () => loadExtras(page, key),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: PAGE_KEPT_MS,
+    ...companyExtrasCache(),
     retry: 1,
     refetchOnWindowFocus: false,
   });

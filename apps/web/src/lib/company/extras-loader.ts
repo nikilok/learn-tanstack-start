@@ -1,4 +1,21 @@
+import { PAGE_KEPT_MS } from '../page-limit/limit';
 import type { CompanyExtras } from './extras';
+
+/** How long a refusal of a page's extras stands before a return to the page asks for them again. */
+export const EXTRAS_REFUSAL_FRESH_MS = 10 * 60 * 1000;
+
+/**
+ * The cache half of the extras query's options: extras loaded are kept as long as their page
+ * (`PAGE_KEPT_MS`) and never asked for again meanwhile, and a refusal, the loader's null, is
+ * asked again on a return to the page once `EXTRAS_REFUSAL_FRESH_MS` has passed.
+ */
+export function companyExtrasCache() {
+  return {
+    staleTime: (query: { state: { data: CompanyExtras | null | undefined } }) =>
+      query.state.data ? Number.POSITIVE_INFINITY : EXTRAS_REFUSAL_FRESH_MS,
+    gcTime: PAGE_KEPT_MS,
+  };
+}
 
 /** getCompanyExtras' answer: the extras, a refusal of the token presented, or `limited` once the session's views are used up (lib/page-limit). */
 export type ExtrasResponse =

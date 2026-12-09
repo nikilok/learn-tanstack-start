@@ -100,10 +100,9 @@ async function waitOf(
  * A session's view is counted against each of its totals in turn, narrowest
  * first. One found waiting out a cooldown ends it there, so a view refused
  * on a narrower total never counts against a wider one. Under `enforce` the
- * view is then `limited`, told the latest wait among that total, the wider
- * ones, and any narrower one this view brought to its allowance; under
- * `observe` it is only logged. A count that cannot be written is said and the
- * view let through. Never throws.
+ * view is then `limited`, told the latest wait among all its totals, read as
+ * it is refused; under `observe` it is only logged. A count that cannot be
+ * written is said and the view let through. Never throws.
  */
 export async function admitView(
   kind: ViewKind,
@@ -127,9 +126,7 @@ export async function admitView(
     allowances,
     deps.network(session.scope),
   );
-  // The narrower totals this view has brought to their allowance: each waits from now.
-  const reached: Total[] = [];
-  for (const [index, total] of totals.entries()) {
+  for (const total of totals) {
     let counted: Counted;
     try {
       counted = await deps.count(total.subject, total.allowance);
@@ -141,10 +138,8 @@ export async function admitView(
       continue;
     }
     if (counted.admitted) {
-      if (counted.reached) {
-        reached.push(total);
+      if (counted.reached)
         console.info(`[views] ${kind}: allowance reached (${total.of})`);
-      }
       continue;
     }
     const refuse = mode === 'enforce';
@@ -152,10 +147,11 @@ export async function admitView(
       `[views] ${kind}: limited (${total.of})${refuse ? '' : ' (not enforced)'}`,
     );
     if (!refuse) return ADMITTED;
+    // Every other total is read: a narrower one may have begun to wait since this view counted it.
     const others = await Promise.all(
-      [...reached, ...totals.slice(index + 1)].map((other) =>
-        waitOf(other, deps),
-      ),
+      totals
+        .filter((other) => other !== total)
+        .map((other) => waitOf(other, deps)),
     );
     return {
       status: 'limited',

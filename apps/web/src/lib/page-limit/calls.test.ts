@@ -73,8 +73,10 @@ describe('the calls that count a view', () => {
     const extrasOptions = extras.slice(
       extras.indexOf('export const companyExtrasQueryOptions'),
     );
-    expect(extrasOptions).toContain('staleTime: Number.POSITIVE_INFINITY,');
-    expect(extrasOptions).toContain('gcTime: PAGE_KEPT_MS,');
+    expect(extrasOptions).toContain('...companyExtrasCache(),');
+    // Neither half of the cache is set a second time beside it, where it would win.
+    expect(extrasOptions).not.toContain('staleTime:');
+    expect(extrasOptions).not.toContain('gcTime:');
   });
 
   test('each call counts once, as its own kind, and the extras’ mint counts nothing', () => {

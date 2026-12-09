@@ -1,8 +1,13 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+
+import { PAGE_KEPT_MS } from '../page-limit/limit';
 import type { CompanyExtras } from './extras';
 import {
+  companyExtrasCache,
   createExtrasLoader,
+  EXTRAS_REFUSAL_FRESH_MS,
   type ExtrasPage,
   type ExtrasResponse,
 } from './extras-loader';
@@ -168,5 +173,116 @@ describe('createExtrasLoader', () => {
     await expect(load(page('acme-ltd'), KEY)).rejects.toThrow('network');
     expect(await load(page('acme-ltd'), KEY)).toEqual(EXTRAS);
     expect(server.mints).toBe(1);
+  });
+});
+
+describe('companyExtrasCache', () => {
+  const MINUTE = 60 * 1000;
+  const HOUR = 60 * MINUTE;
+  const NONE: CompanyExtras = { licenceNumbers: [], website: null };
+  const QUERY_KEY = ['company-extras', 'acme-ltd'];
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /**
+   * A document's visits to one company page, its extras shown as the page's hook shows them
+   * (`useCompanyExtras`): an observer of the extras query, in a client made as the app makes its
+   * own (`router.tsx`). Each ask is answered with the next of `answers` (the last one from then
+   * on), and the asks that reach the loader are counted.
+   */
+  function page(
+    answers: (CompanyExtras | null)[],
+    cache: object = companyExtrasCache(),
+  ) {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { staleTime: 5 * MINUTE, gcTime: 10 * MINUTE },
+      },
+    });
+    let calls = 0;
+    /** One visit: the page is opened, its extras settle, and it is left. Resolves what it showed. */
+    const visit = async () => {
+      const observer = new QueryObserver(queryClient, {
+        queryKey: QUERY_KEY,
+        queryFn: async () => {
+          const answer = answers[Math.min(calls, answers.length - 1)];
+          calls += 1;
+          return answer;
+        },
+        ...cache,
+        retry: 1,
+        refetchOnWindowFocus: false,
+      });
+      const leave = observer.subscribe(() => {});
+      for (let turn = 0; queryClient.isFetching() > 0; turn++) {
+        if (turn > 100) throw new Error('the extras never settled');
+        await Promise.resolve();
+      }
+      const shown = queryClient.getQueryData(QUERY_KEY);
+      leave();
+      return shown;
+    };
+    return { visit, calls: () => calls };
+  }
+
+  test('extras loaded are kept as long as their page: a return within the day asks for nothing', async () => {
+    const { visit, calls } = page([EXTRAS]);
+    await visit();
+    jest.advanceTimersByTime(11 * MINUTE);
+    expect(await visit()).toEqual(EXTRAS);
+    jest.advanceTimersByTime(23 * HOUR);
+    expect(await visit()).toEqual(EXTRAS);
+    expect(calls()).toBe(1);
+  });
+
+  test('a page with no extras to show is an answer, kept like any other', async () => {
+    const { visit, calls } = page([NONE]);
+    await visit();
+    jest.advanceTimersByTime(12 * HOUR);
+    expect(await visit()).toEqual(NONE);
+    expect(calls()).toBe(1);
+  });
+
+  test('a refusal stands for a while, then a return to the page asks again', async () => {
+    const { visit, calls } = page([null]);
+    await visit();
+    jest.advanceTimersByTime(EXTRAS_REFUSAL_FRESH_MS - MINUTE);
+    await visit();
+    expect(calls()).toBe(1);
+    jest.advanceTimersByTime(2 * MINUTE);
+    await visit();
+    expect(calls()).toBe(2);
+  });
+
+  test('a refusal answered with extras the next time is then kept for the day', async () => {
+    const { visit, calls } = page([null, EXTRAS]);
+    expect(await visit()).toBeNull();
+    jest.advanceTimersByTime(EXTRAS_REFUSAL_FRESH_MS + MINUTE);
+    expect(await visit()).toEqual(EXTRAS);
+    jest.advanceTimersByTime(12 * HOUR);
+    expect(await visit()).toEqual(EXTRAS);
+    expect(calls()).toBe(2);
+  });
+
+  test('kept fresh for the day instead, a refusal is never asked again in its tab', async () => {
+    const { visit, calls } = page([null, EXTRAS], {
+      staleTime: Number.POSITIVE_INFINITY,
+      gcTime: PAGE_KEPT_MS,
+    });
+    await visit();
+    jest.advanceTimersByTime(23 * HOUR);
+    expect(await visit()).toBeNull();
+    expect(calls()).toBe(1);
+  });
+
+  test('the extras are kept exactly as long as their page', () => {
+    expect(companyExtrasCache().gcTime).toBe(PAGE_KEPT_MS);
+    expect(EXTRAS_REFUSAL_FRESH_MS).toBeLessThan(PAGE_KEPT_MS);
   });
 });

@@ -851,8 +851,9 @@ holds the statements over `page_usage`.
 - **The totals are counted narrowest first, and a view refused on one goes no
   further** (`admitView`): the session's own, its device's, its network's. A
   view a wider total then refuses stays counted on the narrower ones. The
-  wait told is the latest among the refusing total, the wider ones, and any
-  narrower one that view brought to its allowance.
+  wait told is the latest among all the view's totals, each read as the view
+  is refused: a narrower one may have begun its wait since this view counted
+  it.
 - **A view is counted after the browser check and before anything is read**
   (`answerPage`, and the extras' handler): a call the check refuses is counted
   against nothing, and a view is counted whatever its read then finds.
@@ -895,11 +896,14 @@ holds the statements over `page_usage`.
   (`limitToolNote`) where any other failure says to try again.
 - **A page read is kept for the window in its document, and not counted
   again there** (`PAGE_KEPT_MS`: the `gcTime` of the page's query, through
-  `companyPageCache`, and of its extras'). A return to a company read within
-  the day makes neither call; a reload or another tab reads it afresh, and so
-  does a reading kept as a miss, a moved slug or a degraded page
-  (`companyPageStaleTime`). The time kept is derived from the window's length:
-  shortened on its own, a return inside the window is counted a second time.
+  `companyPageCache`, and of its extras', through `companyExtrasCache`). A
+  return to a company read within the day makes neither call; a reload or
+  another tab reads it afresh, and so does a reading kept as a miss, a moved
+  slug or a degraded page (`companyPageStaleTime`). Extras refused are not an
+  answer to keep: a return asks for them again once `EXTRAS_REFUSAL_FRESH_MS`
+  has passed, or a refusal would stand for the day. The time kept is derived
+  from the window's length: shortened on its own, a return inside the window
+  is counted a second time.
 - **/privacy names the totals.** Change what is kept, or for how long
   (`pruneStatement`), and change the page with it.
 

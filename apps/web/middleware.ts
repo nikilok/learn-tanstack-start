@@ -20,6 +20,7 @@ import { sessionSecret } from './src/lib/session/token';
 const DOCUMENT_PREFIXES = [
   '/company/', // detail pages
   '/privacy', // privacy policy
+  '/terms', // terms of service
   '/download', // download PAGE only — '/downloads/*' is a pass-through API route below
   '/filters', // filter form page (applies onto the home listing)
 ];

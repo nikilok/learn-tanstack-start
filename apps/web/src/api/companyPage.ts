@@ -8,12 +8,13 @@ import {
 import {
   answerPage,
   type CompanyPage,
-  companyPageStaleTime,
+  companyPageCache,
   loadPage,
   type PageAnswer,
   pageOf,
 } from '../lib/company/page-data';
 import { pageAllowed } from '../lib/device/browser-check.server';
+import { admitRequestView } from '../lib/page-limit/admit.server';
 import { clientSafeError, failureLogLine } from '../lib/server-fn-errors';
 import { setRpcCacheControl } from './cache-headers';
 import { companyProfile } from './companiesHouse';
@@ -33,8 +34,9 @@ export const loadCompanyPage = createServerOnlyFn(
 /**
  * Server fn answering with a company page's data, for the browser. The browser check is asked on
  * every call, as for the extras, and a call it names automated is `denied` while company pages
- * and the check are both enforced (`pageAllowed`). POST and never cached: the answer depends on
- * the check.
+ * and the check are both enforced (`pageAllowed`). A call the check lets through is counted
+ * against what its session may view in a day, and `limited` once that is used up
+ * (lib/page-limit). POST and never cached: the answer depends on the check and the count.
  */
 const getCompanyPage = createServerFn({ method: 'POST' })
   .validator((input: unknown) => {
@@ -46,6 +48,7 @@ const getCompanyPage = createServerFn({ method: 'POST' })
     setRpcCacheControl('private, no-store');
     return answerPage({
       allowed: () => pageAllowed(),
+      admitted: () => admitRequestView('page'),
       load: () => loadCompanyPage(slug),
     });
   });
@@ -71,10 +74,10 @@ const fetchCompanyPage = createIsomorphicFn()
       pageOf(await getCompanyPage({ data: { slug } })),
   );
 
-/** React Query options for a company page's data, fresh for as long as `companyPageStaleTime` says. */
+/** React Query options for a company page's data, fresh and kept for as long as `companyPageCache` says. */
 export const companyPageQueryOptions = (slug: string) =>
   queryOptions({
     queryKey: ['company-page', slug],
     queryFn: () => fetchCompanyPage(slug),
-    staleTime: (query) => companyPageStaleTime(query.state.data, slug),
+    ...companyPageCache(slug),
   });

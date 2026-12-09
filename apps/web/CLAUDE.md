@@ -823,6 +823,86 @@ crawler ranges, no address, no secret), when it passes.
   cookie and wait for its `ss-session-expiry`, as long as the page's ask may take.
   They do run the browser check, which their data call carries.
 
+## Company pages: how many a session may open in a day — cross-file invariants
+
+A session's views of company pages are counted, and refused for a day once
+they reach an allowance: `PAGE_DAILY_VIEWS` for the session's own total, and,
+where set, `PAGE_DAILY_VIEWS_DEVICE` for its device's on any network and
+`PAGE_DAILY_VIEWS_NETWORK` for its network's for any device.
+`lib/page-limit/admission.server.ts` is the one admission both data calls pass
+(`getCompanyPage`, `getCompanyExtras`), and `lib/page-limit/allowance.server.ts`
+holds the statements over `page_usage`.
+
+- **Unset is off.** With no allowance set, or `DOCUMENT_MODE` unset, nothing
+  is read or counted: no session, no statement. `observe` counts and logs what
+  it would refuse; only `enforce` refuses. The values stay out of the repo.
+- **Only a session's views are counted**, read in the function as the edge
+  reads one (`heldSession`, `lib/session/held.ts`). The owner's are not, and a
+  request holding no session is let through: at the edge only a session, the
+  owner or a crawler address passes.
+- **A session's own total is kept under what the session is bound to**: its
+  network and the device it names, the one in its signed value, never a key
+  the call's input names (`sessionSubject`). A session issued again for the
+  same pair goes on with the same count, and one naming no device is counted
+  with the others of its network that name none.
+- **A device's total follows the device across networks, and a network's
+  covers every device on it** (`deviceSubject`, `networkSubject`). A session
+  naming no device has no device total.
+- **The totals are counted narrowest first, and a view refused on one goes no
+  further** (`admitView`): the session's own, its device's, its network's. A
+  view a wider total then refuses stays counted on the narrower ones. The
+  wait told is the latest among the refusing total, the wider ones, and any
+  narrower one that view brought to its allowance.
+- **A view is counted after the browser check and before anything is read**
+  (`answerPage`, and the extras' handler): a call the check refuses is counted
+  against nothing, and a view is counted whatever its read then finds.
+- **A page's data and its extras are counted apart, under the same
+  allowances** (`ViewKind`): a page with extras is one view of each.
+- **Every subject names its deployment** (`VERCEL_ENV`, else `local`):
+  previews and local runs share the table with production and never write its
+  rows. A network is kept as a keyed hash of the address's scope, never the
+  address, and not the hash the ask keeps.
+- **The count decides and writes in one statement** (`countStatement`): the
+  view that brings the count to the allowance is admitted and starts the
+  cooldown, and a row waiting one out is left unwritten. Split into a read and
+  a write, views sent together each pass. The unit tests render the
+  statements; they do not run them. After changing one, run it on a real
+  Postgres (the window, the cooldown's start and end, a wait ended by hand, a
+  changed allowance and the prune are the checks worth repeating).
+- **A count that cannot be written lets the view through** and says so in the
+  log: a deploy ahead of the table's migration, or a database that is down,
+  never closes company pages.
+- **A wait is ended by hand by deleting its row**, or by moving its
+  `cooldown_until` into the past: either way the next view starts the count
+  again at one.
+- **Spent rows are cleared behind a count** (`pruneStatement`), so with the
+  limit switched off nothing clears them: empty `page_usage` when it is.
+- **The limit is told to the browser's data call alone.** A full document's
+  read is never counted (`fetchCompanyPage`'s server half reads directly), so
+  `PageLimitError` is thrown only in the browser. It must stay so: an error
+  that crosses from the server's render keeps its message alone, and the
+  route could no longer tell it from any other failure (`limitedUntil`).
+- **A company page notes a view whether its data was read or refused**
+  (`useCompanyView`, in the page and in the screen that stands in for it past
+  the limit): one view ping for each company shown, as one data call is made
+  for each. The hook belongs in both, or the two fall out of step.
+- **The browser keeps nothing of it.** The page says the time the server
+  told (`limitNotice`, `components/CompanyLimit.tsx`) and the next call asks
+  again. A `limited` answer is final for its call: the page's loader throws
+  `PageLimitError`, which the route's `errorComponent` shows in the page's own
+  frame and never reports as a failure, the extras' loader mints no fresh
+  token for one, and the agent tool names the limit and its time
+  (`limitToolNote`) where any other failure says to try again.
+- **A page read is kept for the window in its document, and not counted
+  again there** (`PAGE_KEPT_MS`: the `gcTime` of the page's query, through
+  `companyPageCache`, and of its extras'). A return to a company read within
+  the day makes neither call; a reload or another tab reads it afresh, and so
+  does a reading kept as a miss, a moved slug or a degraded page
+  (`companyPageStaleTime`). The time kept is derived from the window's length:
+  shortened on its own, a return inside the window is counted a second time.
+- **/privacy names the totals.** Change what is kept, or for how long
+  (`pruneStatement`), and change the page with it.
+
 ## /download live Preview — the app iframing itself
 
 `<Preview company platform wallpaper?>` (components/Preview.tsx) renders the real

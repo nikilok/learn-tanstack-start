@@ -31,6 +31,8 @@ type Server = {
   issuing: boolean;
   /** When true, every token is refused, fresh ones included. */
   refusing: boolean;
+  /** The load, counted from the first as 0, from which every load is over the limit, whatever its token; null for none. */
+  limitedFrom: number | null;
 };
 
 /** A loader over a fake server that issues `token-1`, `token-2`, … and accepts only tokens in `valid`. */
@@ -43,6 +45,7 @@ function boot() {
     mintError: null,
     issuing: true,
     refusing: false,
+    limitedFrom: null,
   };
   const load = createExtrasLoader(
     async () => {
@@ -60,6 +63,11 @@ function boot() {
     async (asked, _key, token): Promise<ExtrasResponse> => {
       server.pages.push(asked);
       server.loads.push(token);
+      if (
+        server.limitedFrom !== null &&
+        server.loads.length > server.limitedFrom
+      )
+        return { status: 'limited' };
       return !server.refusing && server.valid.has(token)
         ? { status: 'ok', extras: EXTRAS }
         : { status: 'denied' };
@@ -116,6 +124,33 @@ describe('createExtrasLoader', () => {
     const { load, server } = boot();
     await load(page('acme-ltd'), KEY);
     server.refusing = true;
+    expect(await load(page('acme-ltd'), KEY)).toBeNull();
+    expect(server.loads).toEqual(['token-1', 'token-1', 'token-2']);
+  });
+
+  test('a load over the limit resolves null at once: no fresh token, no second load', async () => {
+    const { load, server } = boot();
+    server.limitedFrom = 0;
+    expect(await load(page('acme-ltd'), KEY)).toBeNull();
+    expect(server.mints).toBe(1);
+    expect(server.loads).toEqual(['token-1']);
+  });
+
+  test('a load over the limit keeps the document its token for the next page', async () => {
+    const { load, server } = boot();
+    server.limitedFrom = 0;
+    await load(page('acme-ltd'), KEY);
+    server.limitedFrom = null;
+    expect(await load(page('beta-ltd'), KEY)).toEqual(EXTRAS);
+    expect(server.mints).toBe(1);
+    expect(server.loads).toEqual(['token-1', 'token-1']);
+  });
+
+  test('a load refused for its token, then over the limit with the fresh one, resolves null', async () => {
+    const { load, server } = boot();
+    await load(page('acme-ltd'), KEY);
+    server.valid.clear(); // token-1 has expired
+    server.limitedFrom = 2;
     expect(await load(page('acme-ltd'), KEY)).toBeNull();
     expect(server.loads).toEqual(['token-1', 'token-1', 'token-2']);
   });

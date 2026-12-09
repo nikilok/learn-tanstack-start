@@ -4,6 +4,7 @@ import '@mcp-b/global';
 
 import { companyPageQueryOptions } from '../api/companyPage';
 import { searchHmrcQueryOptions } from '../api/hmrc';
+import { limitedUntil, limitToolNote } from '../lib/page-limit/limit';
 import { formatLocation, titleCase } from '../utils';
 
 /**
@@ -203,9 +204,13 @@ export function McpTools() {
           // One fetch carries the licences and the profile. A failed one
           // leaves both out: the fallback below covers the licences, and the
           // details say they could not be loaded.
-          const page = await queryClient
+          const { page, limited } = await queryClient
             .fetchQuery(companyPageQueryOptions(top.nameSlug))
-            .catch(() => null);
+            .then((loaded) => ({ page: loaded, limited: null }))
+            .catch((error: unknown) => ({
+              page: null,
+              limited: limitedUntil(error),
+            }));
           const company = page?.company ?? null;
           const profileResult = page?.profile ?? null;
           const profile =
@@ -275,11 +280,14 @@ export function McpTools() {
                   industries: profile.sicDescriptions,
                 }
               : null,
-            // A failure must not read as "no Companies House record".
+            // A failure must not read as "no Companies House record", nor the
+            // limit on company pages as one to try again shortly.
             ...(page === null
               ? {
                   companiesHouseError:
-                    'Company details could not be loaded. This is not a missing record; try again shortly.',
+                    limited === null
+                      ? 'Company details could not be loaded. This is not a missing record; try again shortly.'
+                      : limitToolNote(limited),
                 }
               : profileResult?.kind === 'unavailable'
                 ? {

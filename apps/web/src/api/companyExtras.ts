@@ -20,6 +20,8 @@ import { ownerOrBrowser } from '../lib/device/browser-check.server';
 import { deviceKey, TOKEN_MAX_LENGTH } from '../lib/device/rpc-input';
 import { isSuspended } from '../lib/device/suspended.server';
 import { issueToken, tokenMatches } from '../lib/device/token.server';
+import { admitRequestView } from '../lib/page-limit/admit.server';
+import { PAGE_KEPT_MS } from '../lib/page-limit/limit';
 import { websiteLinkSql } from '../lib/websites/link-url';
 import { publishableWebsiteGate } from '../lib/websites/publishable';
 import { setRpcCacheControl } from './cache-headers';
@@ -56,7 +58,10 @@ const issueExtrasToken = createServerFn({ method: 'POST' })
  * `denied`, never an error, and so is a suspended key, whose token may predate
  * its suspension, and a request that did not come from a browser a person is
  * using — a token is the key's, not the browser's, so it is checked on every
- * call. POST and never cached: the answer depends on the token presented.
+ * call. A call past those is counted against what its session may view in a
+ * day, apart from its pages, and `limited` once that is used up
+ * (lib/page-limit). POST and never cached: the answer depends on the token
+ * presented.
  */
 const getCompanyExtras = createServerFn({ method: 'POST' })
   .validator((input: unknown) => {
@@ -89,6 +94,8 @@ const getCompanyExtras = createServerFn({ method: 'POST' })
     if (!tokenMatches(data.token, data.key)) return { status: 'denied' };
     if (await isSuspended(data.key)) return { status: 'denied' };
     if (!(await ownerOrBrowser('extras'))) return { status: 'denied' };
+    if ((await admitRequestView('extras')).status === 'limited')
+      return { status: 'limited' };
     const [found, websites] = await Promise.all([
       db.execute(companyPageRowsSql(data.slug)),
       data.companyNumber === null
@@ -117,7 +124,7 @@ const loadExtras = createExtrasLoader(
     getCompanyExtras({ data: { slug, slugIds, companyNumber, key, token } }),
 );
 
-/** React Query options for a page's extras: idle until `key` is known, then loaded once per page and kept while the query stays cached. A failed load retries once, and again on reconnect or revisit, but not on every tab focus. */
+/** React Query options for a page's extras: idle until `key` is known, then loaded once per page and kept as long as the page itself is (`PAGE_KEPT_MS`), so a return to the page loads them no second time. A failed load retries once, and again on reconnect or revisit, but not on every tab focus. */
 export const companyExtrasQueryOptions = (
   page: ExtrasPage,
   key: string | null,
@@ -126,6 +133,7 @@ export const companyExtrasQueryOptions = (
     queryKey: ['company-extras', page.slug, page.companyNumber, page.slugIds],
     queryFn: key === null ? skipToken : () => loadExtras(page, key),
     staleTime: Number.POSITIVE_INFINITY,
+    gcTime: PAGE_KEPT_MS,
     retry: 1,
     refetchOnWindowFocus: false,
   });

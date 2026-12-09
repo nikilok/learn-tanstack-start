@@ -237,4 +237,24 @@ describe('keepEnter', () => {
     keepEnter({ key: ' ', stopPropagation: () => stopped++ });
     expect(stopped).toBe(1);
   });
+
+  test('Enter with ⌘ or Ctrl passes: on the arrow or the clear button it must reach the box, which asks by it', () => {
+    let stopped = 0;
+    const stopPropagation = () => stopped++;
+    keepEnter({ key: 'Enter', metaKey: true, stopPropagation });
+    keepEnter({ key: 'Enter', ctrlKey: true, stopPropagation });
+    expect(stopped).toBe(0);
+    // And the box asks by the very press the guard let through.
+    let asked = 0;
+    const press = {
+      key: 'Enter',
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    };
+    keepEnter({ ...press, stopPropagation });
+    shortcutPress({ ...press, preventDefault: () => {} }, () => asked++);
+    expect({ stopped, asked }).toEqual({ stopped: 0, asked: 1 });
+  });
 });

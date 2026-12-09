@@ -113,10 +113,13 @@ export function arrowPress({
   ask?.();
 }
 
-/** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). */
+/** Keeps Enter pressed on a control of the question's own (its link, a chip's button) from the listing, whose window handler would open the highlighted row in its place (hooks/useResultsKeyboardNav). Enter with ⌘ or Ctrl passes: the listing leaves it alone, and the box reads it as its ask shortcut. */
 export function keepEnter(event: {
   key: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
   stopPropagation: () => void;
 }): void {
-  if (event.key === 'Enter') event.stopPropagation();
+  if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey)
+    event.stopPropagation();
 }

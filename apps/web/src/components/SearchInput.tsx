@@ -119,6 +119,13 @@ export default memo(function SearchInput({
 
   // The text stops short of what sits right of it: the clear button, the arrow's tap area, and from sm up the shortcut's key caps.
   const padRight = askPadding(askEnabled, askShortcut);
+  /** Asks by the shortcut from wherever in the box the focus is: a button holding it hands it back to the text first. */
+  const askFromBox = () =>
+    arrowPress({
+      held: document.activeElement !== inputRef.current,
+      focusBox: () => inputRef.current?.focus({ preventScroll: true }),
+      ask: onAsk,
+    });
 
   return (
     <form
@@ -129,7 +136,7 @@ export default memo(function SearchInput({
       // The box is left when the focus goes outside it, not when Tab moves it to the arrow or the clear button.
       onBlur={(e) => boxBlur(e, onBlur)}
       // ⌘ or Ctrl with Enter asks where the arrow is offered, and never submits the box.
-      onKeyDown={(e) => shortcutPress(e, askEnabled ? onAsk : undefined)}
+      onKeyDown={(e) => shortcutPress(e, askEnabled ? askFromBox : undefined)}
       className={`relative ${styles.inputWrapper}`}
     >
       <input

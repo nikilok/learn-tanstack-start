@@ -1,6 +1,11 @@
 import type { CompanyProfileResult } from '../../api/companiesHouse';
 import type { CompanyTimeline } from '../../api/companyTimeline';
 import type { CompanyBySlug } from '../../api/hmrc';
+import {
+  PAGE_KEPT_MS,
+  PageLimitError,
+  type ViewLimited,
+} from '../page-limit/limit';
 import { companyDocumentDegraded } from './document-cache';
 import { PROFILE_UNAVAILABLE, profileStaleTime } from './profile-lookup';
 
@@ -81,6 +86,19 @@ export function companyPageStaleTime(
   return profile?.kind === 'unavailable' ? profileStaleTime(profile) : 0;
 }
 
+/**
+ * The cache half of the page query's options: how fresh a kept page counts (`companyPageStaleTime`),
+ * and how long a document keeps one once nothing shows it (`PAGE_KEPT_MS`), so a return to a page
+ * read within the limit's window makes no data call.
+ */
+export function companyPageCache(slug: string) {
+  return {
+    staleTime: (query: { state: { data: PageFreshness | undefined } }) =>
+      companyPageStaleTime(query.state.data, slug),
+    gcTime: PAGE_KEPT_MS,
+  };
+}
+
 /** A company page's data call the browser check refused: the page cannot show its data. */
 export class PageDataRefusedError extends Error {
   constructor() {
@@ -89,20 +107,30 @@ export class PageDataRefusedError extends Error {
   }
 }
 
-/** What a company page's data call answers: the page, or `denied` when the browser check refused it. */
-export type PageAnswer<T> = { status: 'ok'; page: T } | { status: 'denied' };
+/** What a company page's data call answers: the page, `denied` when the browser check refused it, or `limited` once the session's views are used up (lib/page-limit). */
+export type PageAnswer<T> =
+  | { status: 'ok'; page: T }
+  | { status: 'denied' }
+  | ViewLimited;
 
-/** The data call's answer: the check is asked first, and a refused call reads nothing. */
+/**
+ * The data call's answer: the check is asked first, then the view is counted, and a call refused
+ * by either reads nothing. A call the check refuses is never counted.
+ */
 export async function answerPage<T>(deps: {
   allowed: () => Promise<boolean>;
+  admitted: () => Promise<{ status: 'admitted' } | ViewLimited>;
   load: () => Promise<T>;
 }): Promise<PageAnswer<T>> {
   if (!(await deps.allowed())) return { status: 'denied' };
+  const admission = await deps.admitted();
+  if (admission.status === 'limited') return admission;
   return { status: 'ok', page: await deps.load() };
 }
 
-/** The page a data call answered with, or `PageDataRefusedError` for a refusal. */
+/** The page a data call answered with, `PageDataRefusedError` for a refusal, or `PageLimitError` for a view over the limit. */
 export function pageOf<T>(answer: PageAnswer<T>): T {
   if (answer.status === 'denied') throw new PageDataRefusedError();
+  if (answer.status === 'limited') throw new PageLimitError(answer.until);
   return answer.page;
 }

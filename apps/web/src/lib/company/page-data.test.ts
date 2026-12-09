@@ -1,8 +1,24 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test,
+} from 'bun:test';
 
+import { QueryClient } from '@tanstack/react-query';
+
+import {
+  PAGE_KEPT_MS,
+  PageLimitError,
+  VIEW_WINDOW_SECONDS,
+} from '../page-limit/limit';
 import {
   answerPage,
   type CompanyPage,
+  companyPageCache,
   companyPageStaleTime,
   loadPage,
   PageDataRefusedError,
@@ -165,26 +181,56 @@ describe('loadPage', () => {
 });
 
 describe('answerPage', () => {
-  test('a refused call reads nothing', async () => {
-    let read = false;
-    const answer = await answerPage({
-      allowed: async () => false,
+  const UNTIL = 1_800_000_000_000;
+
+  /** A data call whose steps record the order they ran in. */
+  function call(steps: {
+    allowed: boolean;
+    admitted: { status: 'admitted' } | { status: 'limited'; until: number };
+  }) {
+    const ran: string[] = [];
+    const answer = answerPage({
+      allowed: async () => {
+        ran.push('check');
+        return steps.allowed;
+      },
+      admitted: async () => {
+        ran.push('count');
+        return steps.admitted;
+      },
       load: async () => {
-        read = true;
+        ran.push('load');
         return 'page';
       },
     });
-    expect(answer).toEqual({ status: 'denied' });
-    expect(read).toBe(false);
+    return { answer, ran };
+  }
+
+  test('a call the check refuses is neither counted nor read', async () => {
+    const { answer, ran } = call({
+      allowed: false,
+      admitted: { status: 'admitted' },
+    });
+    expect(await answer).toEqual({ status: 'denied' });
+    expect(ran).toEqual(['check']);
   });
 
-  test('an allowed call is answered with the page', async () => {
-    expect(
-      await answerPage({
-        allowed: async () => true,
-        load: async () => 'page',
-      }),
-    ).toEqual({ status: 'ok', page: 'page' });
+  test('an allowed call is counted, then answered with the page', async () => {
+    const { answer, ran } = call({
+      allowed: true,
+      admitted: { status: 'admitted' },
+    });
+    expect(await answer).toEqual({ status: 'ok', page: 'page' });
+    expect(ran).toEqual(['check', 'count', 'load']);
+  });
+
+  test('a view over the limit reads nothing and says when more can be opened', async () => {
+    const { answer, ran } = call({
+      allowed: true,
+      admitted: { status: 'limited', until: UNTIL },
+    });
+    expect(await answer).toEqual({ status: 'limited', until: UNTIL });
+    expect(ran).toEqual(['check', 'count']);
   });
 });
 
@@ -192,5 +238,96 @@ describe('pageOf', () => {
   test('the page of an answered call, and a refusal by name', () => {
     expect(pageOf({ status: 'ok', page: 'page' })).toBe('page');
     expect(() => pageOf({ status: 'denied' })).toThrow(PageDataRefusedError);
+  });
+
+  test('a view over the limit is thrown with the time it names', () => {
+    let thrown: unknown;
+    try {
+      pageOf({ status: 'limited', until: 1_800_000_000_000 });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(PageLimitError);
+    expect((thrown as PageLimitError).until).toBe(1_800_000_000_000);
+  });
+});
+
+describe('companyPageCache', () => {
+  const MINUTE = 60 * 1000;
+  const complete: PageFreshness = { company: found, profile, timeline };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /**
+   * Reads the page as the route's loader does, through a client made as the app makes its own
+   * (`router.tsx`: an unwatched query is dropped after ten minutes unless its options say
+   * otherwise), counting the reads that reach the data call.
+   */
+  function reader(page: PageFreshness, cache: object = companyPageCache(SLUG)) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { gcTime: 10 * MINUTE } },
+    });
+    let calls = 0;
+    const read = () =>
+      queryClient.fetchQuery({
+        queryKey: ['company-page', SLUG],
+        queryFn: async () => {
+          calls += 1;
+          return page;
+        },
+        ...cache,
+      });
+    return { read, calls: () => calls };
+  }
+
+  test('a page read is kept past the ten minutes an unwatched query lasts: a return to it within the day makes no data call', async () => {
+    const { read, calls } = reader(complete);
+    await read();
+    jest.advanceTimersByTime(11 * MINUTE);
+    await read();
+    jest.advanceTimersByTime(23 * 60 * MINUTE);
+    await read();
+    expect(calls()).toBe(1);
+  });
+
+  test('without it, the same return after ten minutes reads the page again', async () => {
+    const { read, calls } = reader(complete, {
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    await read();
+    jest.advanceTimersByTime(11 * MINUTE);
+    await read();
+    expect(calls()).toBe(2);
+  });
+
+  test('once the window is over the page is read again', async () => {
+    const { read, calls } = reader(complete);
+    await read();
+    jest.advanceTimersByTime(PAGE_KEPT_MS + 1000);
+    await read();
+    expect(calls()).toBe(2);
+  });
+
+  test('a miss is read again on every visit, kept or not', async () => {
+    const { read, calls } = reader({
+      company: null,
+      profile: null,
+      timeline: null,
+    });
+    await read();
+    await read();
+    expect(calls()).toBe(2);
+  });
+
+  test('a page is kept for the limit’s window, which a timer can hold', () => {
+    expect(companyPageCache(SLUG).gcTime).toBe(PAGE_KEPT_MS);
+    expect(PAGE_KEPT_MS).toBe(VIEW_WINDOW_SECONDS * 1000);
+    expect(PAGE_KEPT_MS).toBeLessThan(2 ** 31);
   });
 });

@@ -1,11 +1,11 @@
 import {
   createFileRoute,
+  type ErrorComponentProps,
   notFound,
   redirect,
   stripSearchParams,
 } from '@tanstack/react-router';
 import { ExternalLink, Globe, MapPin } from 'lucide-react';
-import { useEffect, useRef } from 'react';
 
 import {
   LONG_EDGE_CACHE,
@@ -20,6 +20,7 @@ import { AddressMap } from '../components/AddressMap';
 import { BackToSearch } from '../components/BackToSearch';
 import BingLogo from '../components/BingLogo';
 import { CompanyIndustry } from '../components/CompanyIndustry';
+import { CompanyLimit } from '../components/CompanyLimit';
 import { CompanyScaffold } from '../components/CompanyScaffold';
 import { CompanyTimeline } from '../components/CompanyTimeline';
 import { DetailField, LABEL_CLASS } from '../components/DetailField';
@@ -28,9 +29,11 @@ import GoogleLogo from '../components/GoogleLogo';
 import GovUkLogo from '../components/GovUkLogo';
 import LinkedInLogo from '../components/LinkedInLogo';
 import RatingIcon from '../components/RatingIcon';
+import RouteError from '../components/RouteError';
 import { SeeMoreLink } from '../components/SeeMoreLink';
 import { StatusBadge } from '../components/StatusBadge';
 import { useCompanyExtras } from '../hooks/useCompanyExtras';
+import { useCompanyView } from '../hooks/useCompanyView';
 import {
   type CompanyDisplayInput,
   deriveCompanyDisplay,
@@ -50,7 +53,7 @@ import {
   shownWithoutData,
 } from '../lib/company/shell';
 import { displayDomain } from '../lib/company/website';
-import { noteCompanyView } from '../lib/device/beacons';
+import { limitedUntil } from '../lib/page-limit/limit';
 import {
   companySearchName,
   formatAddress,
@@ -120,6 +123,27 @@ function CompanyPending() {
   return <CompanyScaffold back={<BackToSearch search={search} />} />;
 }
 
+/** The page whose load failed: the limit on company pages said in the page's own frame, any other failure as the app's error screen. */
+function CompanyError(props: ErrorComponentProps) {
+  const until = limitedUntil(props.error);
+  if (until === null) return <RouteError {...props} />;
+  return <CompanyLimited until={until} />;
+}
+
+/** The page while the limit holds: the name its slug spells, when more can be opened, and the way back to the search. It notes a view, as the page it stands in for does. */
+function CompanyLimited({ until }: { until: number }) {
+  const { search } = Route.useSearch();
+  const { slug } = Route.useParams();
+  useCompanyView(slug);
+  return (
+    <CompanyLimit
+      name={shellName(slug)}
+      until={until}
+      back={<BackToSearch search={search} />}
+    />
+  );
+}
+
 export const Route = createFileRoute('/company/$slug')({
   // Keeps the edge's shell mark, or the router would redirect the shell's URL.
   validateSearch: companySearch,
@@ -148,6 +172,7 @@ export const Route = createFileRoute('/company/$slug')({
     return false;
   },
   pendingComponent: CompanyPending,
+  errorComponent: CompanyError,
   // A navigation that outlasts pendingMs shows the frame, and the page
   // replaces it the moment its data lands.
   pendingMinMs: 0,
@@ -335,14 +360,7 @@ function CompanyDetail() {
   const licenceNumbers = licenceNumbersView(sponsor.extras, extras);
   const website = websiteView(sponsor.extras, extras);
 
-  // One view per company visited, SPA navigations included — hence the slug key.
-  // The ref makes the effect idempotent under a double-invoked mount.
-  const viewNotedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (viewNotedFor.current === slug) return;
-    viewNotedFor.current = slug;
-    noteCompanyView();
-  }, [slug]);
+  useCompanyView(slug);
 
   // Shared derivations — the same values head() feeds the meta/JSON-LD from.
   const display = deriveCompanyDisplay({ sponsor, profile });

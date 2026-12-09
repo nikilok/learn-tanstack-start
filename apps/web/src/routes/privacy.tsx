@@ -21,7 +21,7 @@ function PrivacyPolicy() {
   return (
     <main className="page-wrap mx-auto max-w-2xl px-4 py-12 text-(--sea-ink) [&_a]:text-(--link-blue) [&_h1]:text-3xl [&_h1]:font-bold [&_h2]:mt-8 [&_h2]:text-xl [&_h2]:font-semibold [&_li]:mt-2 [&_li]:leading-relaxed [&_p]:mt-3 [&_p]:leading-relaxed [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-6">
       <h1>Privacy Policy</h1>
-      <p className="text-(--sea-ink-soft)">Last updated: 21 November 2026</p>
+      <p className="text-(--sea-ink-soft)">Last updated: 9 December 2026</p>
 
       <h2>Who we are</h2>
       <p>
@@ -53,6 +53,16 @@ function PrivacyPolicy() {
           was asked. After its limit resets, a total is deleted as questions are
           next asked on the site. If a limit is reached, the time you can ask
           again is kept in your browser&apos;s local storage.
+        </li>
+        <li>
+          <strong>Company pages.</strong> So that company pages stay available
+          to everyone, we keep running totals of how many have been opened,
+          against your browser&apos;s technical identifier (see Site protection
+          below) and the network address they were opened from, which is stored
+          as a one-way code derived from the address and not as the address
+          itself. No total holds any record of which pages were opened. After
+          its limit resets, a total is deleted as company pages are next opened
+          on the site.
         </li>
         <li>
           <strong>Basic request data.</strong> Our hosting provider (Vercel)
@@ -124,8 +134,9 @@ function PrivacyPolicy() {
         Server logs including search queries are automatically deleted after a
         short retention period (up to 30 days). We do not store search queries
         or questions in our own database; the usage totals described above hold
-        no text, and after its limit resets each is deleted as questions are
-        next asked on the site.
+        no text and no record of the pages opened, and after its limit resets
+        each is deleted as questions are next asked, or company pages next
+        opened, on the site.
       </p>
 
       <h2>Your rights</h2>

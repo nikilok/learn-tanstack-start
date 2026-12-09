@@ -697,3 +697,20 @@ export const askUsage = pgTable('ask_usage', {
   held: integer('held').notNull().default(0),
   cooldownUntil: timestamp('cooldown_until', { withTimezone: true }),
 });
+
+/**
+ * The company page views counted for one subject over one window (`views`),
+ * and the cooldown a used-up allowance starts (web's
+ * lib/page-limit/allowance.server.ts is the only writer). A subject is a
+ * session's own pair of network and device, a device or a network, for one
+ * kind of view in one deployment (web's lib/page-limit/subjects.server.ts).
+ * A row is deleted once its window and its cooldown have both passed.
+ */
+export const pageUsage = pgTable('page_usage', {
+  subject: text('subject').primaryKey(),
+  windowStartedAt: timestamp('window_started_at', {
+    withTimezone: true,
+  }).notNull(),
+  views: integer('views').notNull(),
+  cooldownUntil: timestamp('cooldown_until', { withTimezone: true }),
+});

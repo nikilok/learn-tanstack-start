@@ -317,13 +317,13 @@ describe('pageAllowed', () => {
     expect(asked.asked).toEqual([]);
   });
 
-  test("the data call's handler is gated by it, and reads nothing first", () => {
+  test("the data call's handler is gated by it, then by the view's count, and reads nothing first", () => {
     const handler = readFileSync(
       join(import.meta.dir, '../../api/companyPage.ts'),
       'utf8',
     );
     expect(handler).toContain(
-      'allowed: () => pageAllowed(),\n      load: () => loadCompanyPage(slug),',
+      "allowed: () => pageAllowed(),\n      admitted: () => admitRequestView('page'),\n      load: () => loadCompanyPage(slug),",
     );
     expect(handler.match(/loadCompanyPage\(slug\)/g)).toHaveLength(2);
   });

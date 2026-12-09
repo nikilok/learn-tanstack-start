@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DownloadRouteImport } from './routes/download'
 import { Route as FiltersRouteImport } from './routes/filters'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as CompanySlugRouteImport } from './routes/company.$slug'
 import { Route as CompanyIdSlugRouteImport } from './routes/company.$id.$slug'
 
@@ -36,6 +37,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CompanySlugRoute = CompanySlugRouteImport.update({
   id: '/company/$slug',
   path: '/company/$slug',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadRoute
   '/filters': typeof FiltersRoute
   '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/company/$slug': typeof CompanySlugRoute
   '/company/$id/$slug': typeof CompanyIdSlugRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadRoute
   '/filters': typeof FiltersRoute
   '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/company/$slug': typeof CompanySlugRoute
   '/company/$id/$slug': typeof CompanyIdSlugRoute
 }
@@ -69,6 +77,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadRoute
   '/filters': typeof FiltersRoute
   '/privacy': typeof PrivacyRoute
+  '/terms': typeof TermsRoute
   '/company/$slug': typeof CompanySlugRoute
   '/company/$id/$slug': typeof CompanyIdSlugRoute
 }
@@ -79,6 +88,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/filters'
     | '/privacy'
+    | '/terms'
     | '/company/$slug'
     | '/company/$id/$slug'
   fileRoutesByTo: FileRoutesByTo
@@ -87,6 +97,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/filters'
     | '/privacy'
+    | '/terms'
     | '/company/$slug'
     | '/company/$id/$slug'
   id:
@@ -95,6 +106,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/filters'
     | '/privacy'
+    | '/terms'
     | '/company/$slug'
     | '/company/$id/$slug'
   fileRoutesById: FileRoutesById
@@ -104,6 +116,7 @@ export interface RootRouteChildren {
   DownloadRoute: typeof DownloadRoute
   FiltersRoute: typeof FiltersRoute
   PrivacyRoute: typeof PrivacyRoute
+  TermsRoute: typeof TermsRoute
   CompanySlugRoute: typeof CompanySlugRoute
   CompanyIdSlugRoute: typeof CompanyIdSlugRoute
 }
@@ -138,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/company/$slug': {
       id: '/company/$slug'
       path: '/company/$slug'
@@ -160,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   DownloadRoute: DownloadRoute,
   FiltersRoute: FiltersRoute,
   PrivacyRoute: PrivacyRoute,
+  TermsRoute: TermsRoute,
   CompanySlugRoute: CompanySlugRoute,
   CompanyIdSlugRoute: CompanyIdSlugRoute,
 }

@@ -83,6 +83,15 @@ export default function Footer() {
             >
               Privacy Policy
             </Link>
+            <span aria-hidden="true" className="text-(--sea-ink-faint)">
+              &middot;
+            </span>
+            <Link
+              to="/terms"
+              className="no-underline transition hover:text-(--sea-ink)"
+            >
+              Terms
+            </Link>
             {/* hidden sm:contents — desktop installers are useless on a phone,
                 so suppress below sm, matching the header DownloadButton's sm+
                 visibility. */}

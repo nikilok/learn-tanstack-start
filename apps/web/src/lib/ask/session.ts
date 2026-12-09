@@ -219,6 +219,11 @@ export function deriveAskHint({
   };
 }
 
+/** The text the box is given to show, which is the text the listing's rows are for: an applied question's own, else the committed search text. */
+export function boxShows(applied: AppliedAsk | null, search: string): string {
+  return applied?.text ?? search;
+}
+
 /** The mode the box shows: pending while a question runs, or a further slice of an applied plan's answer is judged; on while its plan is otherwise applied; else off. */
 export function askBoxMode({
   applied,

@@ -8,6 +8,7 @@ import {
   askEntry,
   askEntryState,
   askOffers,
+  boxShows,
   listedRanking,
   deriveAskHint,
   nextEmptyPrefix,
@@ -629,6 +630,17 @@ describe('listedRanking', () => {
         hydrated: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe('boxShows', () => {
+  test('an applied question is what the box shows and what its listing is for, though the committed text is empty', () => {
+    expect(boxShows(plan, '')).toBe('care homes in leeds');
+  });
+
+  test('with no question applied it is the committed text', () => {
+    expect(boxShows(null, 'care homes')).toBe('care homes');
+    expect(boxShows(null, '')).toBe('');
   });
 });
 

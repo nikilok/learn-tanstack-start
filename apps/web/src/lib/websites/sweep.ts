@@ -25,6 +25,7 @@ import {
   type NameAndPlaceRow,
   type PageRead,
 } from './name-and-place.ts';
+import { siteAt } from './normalise-url.ts';
 import type { Officer, OfficerLookup } from './officer-names.ts';
 import {
   isAggregatorHost,
@@ -38,7 +39,7 @@ import type {
   RevalidateFailure,
   RevalidateResult,
 } from './revalidate.ts';
-import { revalidate } from './revalidate.ts';
+import { proofPageToAsk, revalidate } from './revalidate.ts';
 
 /** Hostname of a URL, or '' when it will not parse. */
 function hostOf(url: string): string {
@@ -71,6 +72,8 @@ export type SweepRow = {
   sponsorNames: string[];
   registerTowns: string[];
   locality: string | null;
+  /** The owner chose the row's address by hand. */
+  pinned: boolean;
 };
 
 export type FetchedPage =
@@ -162,6 +165,8 @@ export type SweepSummary = {
   lockMissed: number;
   /** Rows left exactly as they were, a request of theirs held: nothing judged, nothing written. */
   leftUnread: number;
+  /** Owner-pinned rows kept live on their proof page, their homepage declined to our crawler. */
+  keptOnProofPage: number;
   errored: number;
   /** Set when the run stopped early because nothing was reachable. */
   systemicAbort: boolean;
@@ -512,6 +517,29 @@ function redactRowIdentity(text: string, row: SweepRow): string {
   return out;
 }
 
+/**
+ * Whether an owner's site, its homepage declined to our crawler, still serves
+ * the row's proof page: read under every guard a fetch passes, on the row's
+ * own site, and showing no challenge. False when the row has no such page to
+ * ask (proofPageToAsk).
+ */
+async function answersOnProofPage(
+  row: SweepRow,
+  failure: Extract<FetchedPage, { ok: false }>,
+  config: SweepConfig,
+  deps: SweepDeps,
+): Promise<boolean> {
+  const proofPage = proofPageToAsk(row, failure);
+  if (proofPage === null) return false;
+  await deps.sleep(config.delayMs);
+  const page = await deps.fetchPage(proofPage);
+  if (!page.ok) return false;
+  // Where it landed decides: a forward to another site, or to a directory, is not this site answering.
+  if (siteAt(page.url) !== siteAt(row.url)) return false;
+  if (isAggregatorHost(hostOf(page.url))) return false;
+  return !looksChallenged(visibleText(page.html));
+}
+
 /** Run one bounded slice of the revalidation sweep. */
 export async function sweepWebsites(
   config: SweepConfig,
@@ -537,6 +565,7 @@ export async function sweepWebsites(
     updated: 0,
     lockMissed: 0,
     leftUnread: 0,
+    keptOnProofPage: 0,
     errored: 0,
     systemicAbort: false,
   };
@@ -557,6 +586,9 @@ export async function sweepWebsites(
         homepagesAnswered++;
         failureStreak = 0;
       }
+      const proofPageAnswered =
+        !fetched.ok && (await answersOnProofPage(row, fetched, config, deps));
+      if (proofPageAnswered) summary.keptOnProofPage++;
 
       let crnFoundAt: string | null = null;
       let postcodeFoundAt: string | null = null;
@@ -675,10 +707,15 @@ export async function sweepWebsites(
         nameAndPlaceAt,
         confirmation,
         confirmationAt,
+        pinned: row.pinned,
+        proofPage: row.evidenceUrl,
+        proofPageAnswered,
       });
 
-      if (fetched.ok) {
+      if (result.live) {
         summary.live++;
+        // A row kept on its proof page: its host answered, so this is not our egress.
+        failureStreak = 0;
       } else if (result.hostAnswered) {
         // A host that refused us is still a host that answered, so it says
         // nothing about our egress. Counting these tripped the breaker on the

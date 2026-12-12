@@ -132,3 +132,14 @@ export function siteOf(hostname: string): string {
     .replace(/\.$/, '')
     .replace(/^www\./, '');
 }
+
+/** The site a web address is on, compared www-insensitively; null when it is not an http or https URL. */
+export function siteAt(url: string): string | null {
+  try {
+    const { protocol, hostname } = new URL(url);
+    // Any scheme parses to a host; only a web page is a page of the site.
+    return /^https?:$/.test(protocol) ? siteOf(hostname) : null;
+  } catch {
+    return null;
+  }
+}

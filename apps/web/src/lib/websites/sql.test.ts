@@ -50,6 +50,21 @@ describe('makeSelectRows', () => {
   });
 });
 
+describe('makeSelectRows: an address the owner pinned', () => {
+  test('reads the pin, which the proof-page rule asks for', async () => {
+    const { sql, calls } = makeFakeSql([
+      { company_number: '00084909', url: 'https://a.example', pinned: true },
+      { company_number: '09990118', url: 'https://b.example', pinned: false },
+      { company_number: '09990119', url: 'https://c.example' },
+    ]);
+    const rows = await makeSelectRows(sql)(10);
+    expect(calls[0].text.replace(/\s+/g, ' ')).toContain(
+      '(w.url_pinned_at IS NOT NULL) AS pinned,',
+    );
+    expect(rows.map((r) => r.pinned)).toEqual([true, false, false]);
+  });
+});
+
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 

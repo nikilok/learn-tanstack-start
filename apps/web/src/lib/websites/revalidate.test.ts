@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { RevalidateInput } from './revalidate.ts';
-import { DEAD_AFTER_FAILURES, revalidate } from './revalidate.ts';
+import {
+  DEAD_AFTER_FAILURES,
+  proofPageToAsk,
+  revalidate,
+} from './revalidate.ts';
 
 const input = (over: Partial<RevalidateInput> = {}): RevalidateInput => ({
   storedUrl: 'https://www.example.co.uk',
@@ -759,5 +763,152 @@ describe('a reviewed row is swept as an assessed one is', () => {
       }),
     );
     expect(second).toMatchObject({ status: 'dead', evidence: 'reviewed' });
+  });
+});
+
+describe('an owner’s pinned site that still serves its proof page', () => {
+  // Fortnum & Mason, December 2026: nine failed reads of a homepage that answers our crawler 301 with nowhere to go.
+  const home = 'https://www.fortnumandmason.com';
+  const terms = 'https://www.fortnumandmason.com/terms-and-conditions';
+  const owners = (over: Partial<RevalidateInput> = {}): RevalidateInput =>
+    input({
+      storedUrl: home,
+      attemptedUrl: home,
+      evidence: 'manual',
+      status: 'dead',
+      failureCount: 9,
+      outcome: { ok: false, reason: 'http_error', status: 301 },
+      pinned: true,
+      proofPage: terms,
+      proofPageAnswered: true,
+      ...over,
+    });
+
+  test('is live: verified, its failures cleared, its tier and address kept', () => {
+    const r = revalidate(owners());
+    expect(r).toMatchObject({
+      url: home,
+      status: 'verified',
+      evidence: 'manual',
+      confidence: '1.000',
+      failureCount: 0,
+      live: true,
+      verified: true,
+      checkedAt: true,
+    });
+    // Null leaves the stored proof page as it is (mergeRevalidation).
+    expect(r.evidenceUrl).toBeNull();
+    expect(r.note).toContain('proof page');
+  });
+
+  test('a proof page that did not answer takes the failure path', () => {
+    const r = revalidate(owners({ proofPageAnswered: false }));
+    expect(r).toMatchObject({ status: 'dead', failureCount: 10, live: false });
+  });
+
+  test.each([301, 302, 308, 403, 429])(
+    'a homepage answering %i declines our crawler',
+    (status) => {
+      const r = revalidate(
+        owners({ outcome: { ok: false, reason: 'http_error', status } }),
+      );
+      expect(r.status).toBe('verified');
+    },
+  );
+
+  test.each([401, 404, 410, 500, 503])(
+    'a homepage answering %i is failing, not declining',
+    (status) => {
+      const r = revalidate(
+        owners({ outcome: { ok: false, reason: 'http_error', status } }),
+      );
+      expect(r.live).toBe(false);
+    },
+  );
+
+  test.each([
+    'dns_or_refused',
+    'timeout',
+    'tls',
+    'blocked_by_robots',
+    'not_html',
+    'too_large',
+    'private_address',
+  ] as const)('a read that failed with %s is not a decline', (reason) => {
+    const r = revalidate(owners({ outcome: { ok: false, reason } }));
+    expect(r.live).toBe(false);
+  });
+
+  test('a redirect loop, which names no status, is not a decline', () => {
+    const r = revalidate(
+      owners({ outcome: { ok: false, reason: 'http_error' } }),
+    );
+    expect(r.live).toBe(false);
+  });
+
+  test('only an address the owner pinned', () => {
+    expect(revalidate(owners({ pinned: false })).live).toBe(false);
+    expect(revalidate(owners({ pinned: undefined })).live).toBe(false);
+  });
+
+  test('the company’s own number on the site is kept the same way', () => {
+    const r = revalidate(owners({ evidence: 'crn_on_page' }));
+    expect(r).toMatchObject({ status: 'verified', evidence: 'crn_on_page' });
+  });
+
+  test.each([
+    'registry',
+    'registry_confirmed',
+    'postcode_on_page',
+    'name_and_place',
+    'assessed',
+    'reviewed',
+  ] as const)(
+    'a %s row is not: its proof is the sweep’s to read',
+    (evidence) => {
+      expect(revalidate(owners({ evidence })).live).toBe(false);
+    },
+  );
+
+  test.each([
+    ['none stored', null],
+    ['the homepage itself', `${home}/`],
+    ['a page of another site', 'https://www.fortnumandmason.co.uk/terms'],
+    ['no web address', 'mailto:legal@fortnumandmason.com'],
+  ])('a proof page that is %s keeps nothing', (_label, proofPage) => {
+    expect(revalidate(owners({ proofPage })).live).toBe(false);
+  });
+});
+
+describe('proofPageToAsk', () => {
+  const site = {
+    url: 'https://www.fortnumandmason.com',
+    evidence: 'manual' as const,
+    pinned: true,
+    evidenceUrl: 'https://www.fortnumandmason.com/terms-and-conditions',
+  };
+  const declined = { reason: 'http_error' as const, status: 301 };
+
+  test('names the proof page of a pinned site that declines our crawler', () => {
+    expect(proofPageToAsk(site, declined)).toBe(site.evidenceUrl);
+  });
+
+  test('www and no www are one site', () => {
+    const bare = { ...site, url: 'https://fortnumandmason.com' };
+    expect(proofPageToAsk(bare, declined)).toBe(site.evidenceUrl);
+  });
+
+  test('names nothing for a site that is failing rather than declining', () => {
+    expect(
+      proofPageToAsk(site, { reason: 'http_error', status: 404 }),
+    ).toBeNull();
+    expect(proofPageToAsk(site, { reason: 'timeout' })).toBeNull();
+  });
+
+  test('names nothing for a row that is not the owner’s', () => {
+    expect(proofPageToAsk({ ...site, pinned: false }, declined)).toBeNull();
+    expect(
+      proofPageToAsk({ ...site, evidence: 'reviewed' }, declined),
+    ).toBeNull();
   });
 });

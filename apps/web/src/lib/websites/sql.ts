@@ -49,6 +49,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         -- forever, having never actually been probed once.
         (w.checked_at IS NOT NULL
           AND w.status NOT IN ('pending', 'unreachable', 'dead')) AS ever_checked,
+        (w.url_pinned_at IS NOT NULL) AS pinned,
         p.postal_code,
         coalesce(p.company_name, '') AS company_name,
         p.locality,
@@ -76,6 +77,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
       sponsorNames: sponsorNamesOf(r),
       registerTowns: sponsorTownsOf(r),
       locality: (r.locality as string | null) ?? null,
+      pinned: r.pinned === true,
     }));
   };
 }

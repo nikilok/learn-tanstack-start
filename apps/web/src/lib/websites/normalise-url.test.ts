@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isSameSite, normaliseWebsiteUrl, siteOf } from './normalise-url.ts';
+import {
+  isSameSite,
+  normaliseWebsiteUrl,
+  siteAt,
+  siteOf,
+} from './normalise-url.ts';
 
 describe('normaliseWebsiteUrl', () => {
   test('assumes https for scheme-less values', () => {
@@ -183,5 +188,19 @@ describe('isSameSite — scheme insensitivity', () => {
   test('it still separates genuinely different sites', () => {
     expect(isSameSite('http://a.co.uk', 'https://b.co.uk')).toBe(false);
     expect(isSameSite('http://a.co.uk/x', 'https://a.co.uk/y')).toBe(false);
+  });
+});
+
+describe('siteAt', () => {
+  test('is the site a page is on, with or without www', () => {
+    expect(siteAt('https://www.quillmere-group.com/terms')).toBe(
+      'quillmere-group.com',
+    );
+    expect(siteAt('http://quillmere-group.com')).toBe('quillmere-group.com');
+  });
+
+  test('is null for anything that is not a web page', () => {
+    expect(siteAt('mailto:legal@quillmere-group.com')).toBeNull();
+    expect(siteAt('not a url')).toBeNull();
   });
 });

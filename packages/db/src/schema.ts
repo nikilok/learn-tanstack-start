@@ -482,7 +482,9 @@ export const companyWebsites = pgTable(
     // link is read only while it is on url's site (lib/websites/link-url.ts).
     linkUrl: text('link_url'),
     // When the owner chose url by hand; NULL when a discoverer did. A pinned
-    // row is moved off its address by the owner alone (lib/websites/decide.ts).
+    // row is moved off its address by the owner alone (lib/websites/decide.ts),
+    // and one whose homepage declines our crawler stays live while its proof
+    // page answers (lib/websites/revalidate.ts).
     urlPinnedAt: timestamp('url_pinned_at'),
   },
   (table) => [

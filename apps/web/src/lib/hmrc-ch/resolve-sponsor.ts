@@ -41,7 +41,6 @@ import {
   isTransientChFailure,
   type Unavailable,
 } from './ch-lookup';
-import { DESIGNATION_END_LOOSE } from './designation';
 import { isUnsupportedNameOnlyMatch } from './name-only-guard';
 import {
   type CHCandidate,
@@ -55,6 +54,7 @@ import {
   normaliseSearchQuery,
   parseHmrcName,
   pickCandidate,
+  registerNameFor,
   type ScoredCandidate,
 } from './pipeline';
 import {
@@ -357,11 +357,9 @@ async function resolveFrom(
   // dissolved-namesake trap.
   // ───────────────────────────────────────────────────────────────────────
 
-  /** The name a candidate is compared with: for the company whose number the register itself gives, the name without its designation, as the number says which body it is. */
+  /** The register name a candidate is compared with (registerNameFor). */
   const nameFor = (cand: CHCandidate) =>
-    cand.company_number === parsed.companyNumberHint
-      ? legal.replace(DESIGNATION_END_LOOSE, '')
-      : legal;
+    registerNameFor(legal, parsed.companyNumberHint, cand.company_number);
 
   const tierA: ScoredCandidate[] = [];
   for (const cand of candidates) {
@@ -463,6 +461,7 @@ async function resolveFrom(
 
   const picked = pickCandidate(
     legal,
+    parsed.companyNumberHint,
     acceptedTier,
     hmrcLocation.townCity ?? null,
     hmrcLocation.county ?? null,

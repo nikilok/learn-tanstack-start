@@ -52,8 +52,9 @@ export function pickForOrg(
     tier: h.tier,
     score: h.score,
   }));
-  // Every hit is one organisation's, so any of them carries its legal name.
-  const picked = pickCandidate(hits[0].entry.legal, scored, townCity, county);
+  // Every hit is one organisation's, so any of them carries its legal name and number.
+  const { legal, registerNumber } = hits[0].entry;
+  const picked = pickCandidate(legal, registerNumber, scored, townCity, county);
   if (picked === 'tied') return { kind: 'tied' };
 
   const winner = unique.find(

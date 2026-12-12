@@ -13,6 +13,7 @@ import {
   matchTierB,
   matchTierD,
   MIN_FUZZY_SQUASH_LENGTH,
+  registerNameFor,
   squashForComparison,
 } from '../hmrc-ch/pipeline.ts';
 import {
@@ -27,6 +28,8 @@ export type BacklogEntry = {
   legal: string;
   /** squashForComparison(legal) — the exact/fuzzy index key. */
   squash: string;
+  /** The company number the register's own entry gives, if it gives one. */
+  registerNumber: string | null;
   townCity: string | null;
   county: string | null;
 };
@@ -90,16 +93,20 @@ export function matchSnapshotCompany(
   const nameSquash = squashForComparison(company.name);
   if (nameSquash.length === 0) return hits;
 
+  /** The register name this company is compared with, as the online resolver reads it. */
+  const nameFor = (entry: BacklogEntry) =>
+    registerNameFor(entry.legal, entry.registerNumber, company.companyNumber);
+
   /** Entries the company's own name matched: its previous names add nothing for them. */
   const claimed = new Set<BacklogEntry>();
   for (const entry of index.exact.get(nameSquash) ?? []) {
-    const a = matchTierA(entry.legal, cand);
+    const a = matchTierA(nameFor(entry), cand);
     if (a !== null) {
       hits.push({ entry, company, tier: 'A', score: a });
       claimed.add(entry);
       continue;
     }
-    const a2 = matchTierASquash(entry.legal, cand);
+    const a2 = matchTierASquash(nameFor(entry), cand);
     if (a2 !== null) {
       hits.push({ entry, company, tier: 'A2', score: a2 });
       claimed.add(entry);
@@ -117,7 +124,7 @@ export function matchSnapshotCompany(
       // matchTierB applies the exact-normalised comparison and the
       // TRADING-AS exclusion; a squash-key hit that fails it is dropped,
       // keeping bulk semantics identical to the online resolver's Tier B.
-      const b = matchTierB(entry.legal, cand);
+      const b = matchTierB(nameFor(entry), cand);
       if (b !== null) hits.push({ entry, company, tier: 'B', score: b });
     }
   }

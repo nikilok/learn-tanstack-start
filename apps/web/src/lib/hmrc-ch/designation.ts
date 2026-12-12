@@ -85,6 +85,12 @@ export const DESIGNATION_END = new RegExp(
 /** The same, where punctuation or a bracket joins the designation to the name. */
 export const DESIGNATION_END_LOOSE = new RegExp(looseEnd(COMPARED), 'i');
 
+/** A name without the designation that ends it, whatever the width of its letters. */
+export function withoutDesignation(name: string): string {
+  // NFKC keeps an accented letter whole, as the company's own name holds it.
+  return name.normalize('NFKC').replace(DESIGNATION_END_LOOSE, '');
+}
+
 const ANY_FORM_END = new RegExp(
   `\\b(?:${anyOf(FORMS)})[.,\\s]*\\)?[.,\\s]*$`,
   'i',

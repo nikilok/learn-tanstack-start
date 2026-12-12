@@ -14,6 +14,7 @@ import {
   ofRegisterKind,
   parseHmrcName,
   pickCandidate,
+  registerNameFor,
   type ScoredCandidate,
   TIER_A2_SCORE,
 } from './pipeline';
@@ -531,7 +532,7 @@ describe('ofRegisterKind', () => {
 
   // Made-up names. Both equal the register's once the designation is off: one states its kind, one states none.
   test('a register name ending Ltd is the Limited, not the body registered under the bare name', () => {
-    const kept = ofRegisterKind('Smith & Jones Ltd', [
+    const kept = ofRegisterKind('Smith & Jones Ltd', null, [
       scored('SMITH & JONES', 'CE000001'),
       scored('SMITH & JONES LIMITED', '01111111'),
     ]);
@@ -540,7 +541,7 @@ describe('ofRegisterKind', () => {
 
   // Made-up names: an inexact tier does not read the kind, so two kinds can tie there.
   test('candidates of two kinds tied on token similarity narrow to the register’s', () => {
-    const kept = ofRegisterKind('Smith & Jones LLP', [
+    const kept = ofRegisterKind('Smith & Jones LLP', null, [
       scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
       scored('SMITH AND JONES LLP', 'OC000001', { tier: 'C' }),
     ]);
@@ -552,7 +553,7 @@ describe('ofRegisterKind', () => {
       scored('SPECTRA', 'CE010648'),
       scored('SPECTRA C.I.C.', '07975254'),
     ];
-    expect(ofRegisterKind('Spectra', both)).toBe(both);
+    expect(ofRegisterKind('Spectra', null, both)).toBe(both);
   });
 
   test('with no candidate of the kind, every candidate stands', () => {
@@ -560,7 +561,9 @@ describe('ofRegisterKind', () => {
       scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
       scored('SMITH AND JONES CIC', '02222222', { tier: 'C' }),
     ];
-    expect(ofRegisterKind('Smith & Jones LLP', companies)).toBe(companies);
+    expect(ofRegisterKind('Smith & Jones LLP', null, companies)).toBe(
+      companies,
+    );
   });
 
   test('a weaker candidate of the kind does not displace the best-scored', () => {
@@ -568,7 +571,7 @@ describe('ofRegisterKind', () => {
       scored('SMITH & JONES LIMITED', '01111111', { tier: 'C', score: 1 }),
       scored('SMITH JONES PARTNERS LLP', 'OC000001', { tier: 'C', score: 0.9 }),
     ];
-    expect(ofRegisterKind('Smith & Jones LLP', mixed)).toBe(mixed);
+    expect(ofRegisterKind('Smith & Jones LLP', null, mixed)).toBe(mixed);
   });
 
   // "OTHER PLC" is made up. Both once held the name as a PLC; one re-registered as Limited.
@@ -577,7 +580,42 @@ describe('ofRegisterKind', () => {
       scored('GALLIFORD TRY LIMITED', '00836539', { tier: 'B', score: 0.95 }),
       scored('OTHER PLC', '09999999', { tier: 'B', score: 0.95 }),
     ];
-    expect(ofRegisterKind('Galliford Try Plc', both)).toBe(both);
+    expect(ofRegisterKind('Galliford Try Plc', null, both)).toBe(both);
+  });
+
+  // Made-up entry: the register names a PLC and gives the number of the Limited; a PLC of the name exists too.
+  test('the company whose number the register gives is not passed over for its designation', () => {
+    const both = [
+      scored('NORTHGATE LIMITED', '00000042'),
+      scored('NORTHGATE PLC', '00000099'),
+    ];
+    expect(numbers(ofRegisterKind('Northgate PLC', '00000042', both))).toEqual([
+      '00000042',
+      '00000099',
+    ]);
+  });
+
+  test('a register number that is no candidate’s narrows as the name alone does', () => {
+    const both = [
+      scored('NORTHGATE LIMITED', '00000042'),
+      scored('NORTHGATE PLC', '00000099'),
+    ];
+    expect(numbers(ofRegisterKind('Northgate PLC', '00000077', both))).toEqual([
+      '00000099',
+    ]);
+    expect(numbers(ofRegisterKind('Northgate PLC', null, both))).toEqual([
+      '00000099',
+    ]);
+  });
+
+  test('the numbered company alone narrows nothing when no candidate is of the kind', () => {
+    const companies = [
+      scored('NORTHGATE LIMITED', '00000042', { tier: 'C' }),
+      scored('NORTHGATE GROUP CIC', '00000099', { tier: 'C' }),
+    ];
+    expect(ofRegisterKind('Northgate LLP', '00000042', companies)).toBe(
+      companies,
+    );
   });
 });
 
@@ -605,26 +643,26 @@ describe('pickCandidate', () => {
   test('the kind decides where the place cannot', () => {
     const both = [limited('London'), partnership('London')];
     expect(
-      company(pickCandidate('Smith & Jones LLP', both, 'London', null)),
+      company(pickCandidate('Smith & Jones LLP', null, both, 'London', null)),
     ).toBe('OC000001');
     expect(
-      company(pickCandidate('Smith & Jones LLP', both, 'Hull', null)),
+      company(pickCandidate('Smith & Jones LLP', null, both, 'Hull', null)),
     ).toBe('OC000001');
-    expect(company(pickCandidate('Smith & Jones LLP', both, null, null))).toBe(
-      'OC000001',
-    );
+    expect(
+      company(pickCandidate('Smith & Jones LLP', null, both, null, null)),
+    ).toBe('OC000001');
   });
 
   test('kind and place that agree pick the one candidate', () => {
     const both = [limited('Leeds'), partnership('London')];
     expect(
-      company(pickCandidate('Smith & Jones LLP', both, 'London', null)),
+      company(pickCandidate('Smith & Jones LLP', null, both, 'London', null)),
     ).toBe('OC000001');
   });
 
   test('the kind never overrules the place: the two disagreeing decide nothing', () => {
     const both = [limited('Leeds'), partnership('London')];
-    expect(pickCandidate('Smith & Jones LLP', both, 'Leeds', null)).toBe(
+    expect(pickCandidate('Smith & Jones LLP', null, both, 'Leeds', null)).toBe(
       'tied',
     );
   });
@@ -641,7 +679,7 @@ describe('pickCandidate', () => {
       partnership('London'),
     ];
     expect(
-      pickCandidate('Smith & Jones LLP', both, 'Leeds', 'West Yorkshire'),
+      pickCandidate('Smith & Jones LLP', null, both, 'Leeds', 'West Yorkshire'),
     ).toBe('tied');
   });
 
@@ -658,17 +696,25 @@ describe('pickCandidate', () => {
     ];
     expect(
       company(
-        pickCandidate('Smith & Jones LLP', both, 'Leeds', 'West Yorkshire'),
+        pickCandidate(
+          'Smith & Jones LLP',
+          null,
+          both,
+          'Leeds',
+          'West Yorkshire',
+        ),
       ),
     ).toBe('OC000001');
   });
 
   test('a register name that states no kind is the locality tiebreak alone', () => {
     const both = [limited('Leeds'), partnership('London')];
-    expect(company(pickCandidate('Smith & Jones', both, 'Leeds', null))).toBe(
-      '01111111',
+    expect(
+      company(pickCandidate('Smith & Jones', null, both, 'Leeds', null)),
+    ).toBe('01111111');
+    expect(pickCandidate('Smith & Jones', null, both, 'Hull', null)).toBe(
+      'tied',
     );
-    expect(pickCandidate('Smith & Jones', both, 'Hull', null)).toBe('tied');
   });
 
   // "OTHER PLC" is made up: before the fix it took the join from the re-registered company in the sponsor's own town.
@@ -682,7 +728,7 @@ describe('pickCandidate', () => {
     ];
     expect(
       company(
-        pickCandidate('Galliford Try Plc', both, 'Uxbridge', 'Middlesex'),
+        pickCandidate('Galliford Try Plc', null, both, 'Uxbridge', 'Middlesex'),
       ),
     ).toBe('00836539');
   });
@@ -690,9 +736,82 @@ describe('pickCandidate', () => {
   test('one candidate is picked whatever it states', () => {
     expect(
       company(
-        pickCandidate('Smith & Jones LLP', [limited('Leeds')], 'Hull', null),
+        pickCandidate(
+          'Smith & Jones LLP',
+          null,
+          [limited('Leeds')],
+          'Hull',
+          null,
+        ),
       ),
     ).toBe('01111111');
+  });
+
+  // Made-up entry: the number says the Limited, the name says the PLC, and both stand in the sponsor's town.
+  test('the register’s own number and its designation disagreeing decide nothing', () => {
+    const both = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'Leeds', { tier: 'A' }),
+    ];
+    expect(
+      pickCandidate('Northgate PLC', '00000042', both, 'Leeds', null),
+    ).toBe('tied');
+    expect(pickCandidate('Northgate PLC', '00000042', both, null, null)).toBe(
+      'tied',
+    );
+  });
+
+  test('a register number that is neither candidate’s leaves the kind to decide', () => {
+    const both = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'Leeds', { tier: 'A' }),
+    ];
+    expect(
+      company(pickCandidate('Northgate PLC', '00000077', both, 'Leeds', null)),
+    ).toBe('00000099');
+  });
+
+  test('the place decides between the numbered company and the one of the kind', () => {
+    const apart = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'York', { tier: 'A' }),
+    ];
+    expect(
+      company(pickCandidate('Northgate PLC', '00000042', apart, 'Leeds', null)),
+    ).toBe('00000042');
+    expect(
+      company(pickCandidate('Northgate PLC', '00000042', apart, 'York', null)),
+    ).toBe('00000099');
+  });
+});
+
+describe('registerNameFor', () => {
+  const numbered = cand('NORTHGATE LIMITED', { company_number: '00000042' });
+
+  // Made-up entry: the number says which body it is, whatever the name states.
+  test('the company the register numbers is compared without the entry’s designation', () => {
+    const name = registerNameFor('Northgate LLP', '00000042', '00000042');
+    expect(name).toBe('Northgate');
+    expect(matchTierA(name, numbered)).not.toBeNull();
+  });
+
+  test('any other company is compared with the name as the register writes it', () => {
+    expect(registerNameFor('Northgate LLP', '00000042', '00000099')).toBe(
+      'Northgate LLP',
+    );
+    expect(registerNameFor('Northgate LLP', null, '00000042')).toBe(
+      'Northgate LLP',
+    );
+    expect(registerNameFor('Northgate LLP', undefined, '00000042')).toBe(
+      'Northgate LLP',
+    );
+  });
+
+  // The squash key folds full-width letters, so the numbered company must not depend on their width.
+  test('a designation in full-width letters comes off as well', () => {
+    const name = registerNameFor('NORTHGATE ＬＬＰ', '00000042', '00000042');
+    expect(name).toBe('NORTHGATE');
+    expect(matchTierA(name, numbered)).not.toBeNull();
   });
 });
 

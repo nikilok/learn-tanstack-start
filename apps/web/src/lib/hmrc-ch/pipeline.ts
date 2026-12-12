@@ -15,6 +15,7 @@ import {
   DESIGNATION_END_LOOSE,
   designationKind,
   nameSameKind,
+  withoutDesignation,
 } from './designation';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -427,6 +428,21 @@ export function matchTierC(candidate: string, ch: CHCandidate): number | null {
   return score >= TIER_C_THRESHOLD ? score : null;
 }
 
+/**
+ * The register name a company is compared with. For the company whose number
+ * the register's own entry gives, that is the name without its designation:
+ * the number says which body it is, whatever the name states.
+ */
+export function registerNameFor(
+  legal: string,
+  registerNumber: string | null | undefined,
+  companyNumber: string,
+): string {
+  return registerNumber && registerNumber === companyNumber
+    ? withoutDesignation(legal)
+    : legal;
+}
+
 /** The methods that accept a company on a name that is not its own: token similarity and the near-miss tier. */
 const INEXACT_METHODS: ReadonlySet<string> = new Set([
   'token_sim',
@@ -461,10 +477,13 @@ export function isInexactOtherKind(match: {
  * register's name states no kind, or no best-scored candidate is of it.
  * Previous-name matches are never narrowed: each earned its score on a name
  * the company no longer has, whose kind Tier B has read already, and a
- * re-registered company's present name states another.
+ * re-registered company's present name states another. The company whose
+ * number the register's own entry gives is never passed over for its
+ * designation: it stays beside the candidates of the kind.
  */
 export function ofRegisterKind(
   legal: string,
+  registerNumber: string | null,
   candidates: ScoredCandidate[],
 ): ScoredCandidate[] {
   const kind = designationKind(legal);
@@ -475,7 +494,10 @@ export function ofRegisterKind(
   const ofKind = best.filter(
     (c) => designationKind(c.candidate.company_name) === kind,
   );
-  return ofKind.length > 0 ? ofKind : candidates;
+  if (ofKind.length === 0) return candidates;
+  return best.filter(
+    (c) => ofKind.includes(c) || c.candidate.company_number === registerNumber,
+  );
 }
 
 /** How far a candidate's registered locality bears the sponsor's place out: +2 for the town or city, +1 for the county. */
@@ -529,15 +551,17 @@ export function pickByLocality(
  * the kind of body the register's name states (ofRegisterKind), then the
  * locality tiebreak. The kind never overrules the place: where it would pass
  * over a candidate the sponsor's town or county bears out better than any it
- * keeps, the two disagree and the pick is 'tied'.
+ * keeps, the two disagree and the pick is 'tied'. `registerNumber` is the
+ * company number the register's own entry gives, if it gives one.
  */
 export function pickCandidate(
   legal: string,
+  registerNumber: string | null,
   candidates: ScoredCandidate[],
   hmrcTown: string | null,
   hmrcCounty: string | null,
 ): ScoredCandidate | 'tied' {
-  const ofKind = ofRegisterKind(legal, candidates);
+  const ofKind = ofRegisterKind(legal, registerNumber, candidates);
   const bestScore = Math.max(...candidates.map((c) => c.score));
   const passedOver = candidates.filter(
     (c) => c.score === bestScore && !ofKind.includes(c),

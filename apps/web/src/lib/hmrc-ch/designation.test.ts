@@ -6,6 +6,7 @@ import {
   designationKind,
   endsWithDesignation,
   nameSameKind,
+  withoutDesignation,
 } from './designation';
 
 /** Names below are real register and Companies House entries. */
@@ -136,6 +137,28 @@ describe('DESIGNATION_END_LOOSE', () => {
     expect('INVACARE (UK) LIMITED'.replace(DESIGNATION_END_LOOSE, '')).toBe(
       'INVACARE (UK)',
     );
+  });
+});
+
+describe('withoutDesignation', () => {
+  test.each([
+    ['Northgate LLP', 'Northgate'],
+    ['Livewell Southwest (CIC)', 'Livewell Southwest'],
+    ['Spectra C.I.C.', 'Spectra'],
+    ['Northgate Bakery', 'Northgate Bakery'],
+    ['Ideas Unlimited', 'Ideas Unlimited'],
+  ])('%s is left as %s', (name, stem) => {
+    expect(withoutDesignation(name)).toBe(stem);
+  });
+
+  test('a designation in full-width letters comes off', () => {
+    expect(withoutDesignation('NORTHGATE ＬＬＰ')).toBe('NORTHGATE');
+  });
+
+  // A decomposed accent would no longer equal the letter as the company's name holds it.
+  test('an accented letter stays whole', () => {
+    expect(withoutDesignation('Café Rouge Limited')).toBe('Café Rouge');
+    expect(withoutDesignation('Café Rouge Limited')).toHaveLength(10);
   });
 });
 

@@ -14,13 +14,15 @@ import {
   monthStartSnapshotNames,
   snapshotUrlCandidates,
 } from './snapshot-url.ts';
+import { verifyAgainstLive } from './verify-live.ts';
 
 const entry = (org: string, over: Partial<BacklogEntry> = {}): BacklogEntry => {
-  const legal = parseHmrcName(org).parsedLegal;
+  const { parsedLegal: legal, companyNumberHint } = parseHmrcName(org);
   return {
     organisationName: org,
     legal,
     squash: squashForComparison(legal),
+    registerNumber: companyNumberHint,
     townCity: null,
     county: null,
     ...over,
@@ -365,6 +367,132 @@ describe('legal designations in long form', () => {
     expect(out.kind).toBe('picked');
     if (out.kind !== 'picked') return;
     expect(out.hit.company.companyNumber).toBe('OC301687');
+  });
+});
+
+describe('a register entry that carries a company number', () => {
+  // The two companies are real; no register entry is written this way today.
+  const numbered = entry('Red Loft LLP (Co Reg: 06509705)', {
+    townCity: 'London',
+  });
+  const limited = company({
+    companyNumber: '06509705',
+    name: 'RED LOFT LIMITED',
+    postTown: 'LONDON',
+  });
+  const partnership = company({
+    companyNumber: 'OC301687',
+    name: 'RED LOFT LIMITED LIABILITY PARTNERSHIP',
+    postTown: 'LONDON',
+  });
+  const hitsFor = (companies: SnapshotCompany[]) => {
+    const index = buildBacklogIndex([numbered]);
+    return companies.flatMap((c) => matchSnapshotCompany(index, c));
+  };
+
+  test('the numbered company is found by name whatever designation the entry states', () => {
+    expect(hitsFor([limited]).map((h) => h.tier)).toEqual(['A']);
+    expect(hitsFor([partnership]).map((h) => h.tier)).toEqual(['A']);
+  });
+
+  test('a company with another number still has to be of the kind the entry states', () => {
+    expect(hitsFor([{ ...limited, companyNumber: '09999999' }])).toEqual([]);
+  });
+
+  test('the numbered company is found under a previous name too', () => {
+    const renamed = company({
+      companyNumber: '06509705',
+      name: 'RL HOLDINGS LIMITED',
+      postTown: 'LONDON',
+      previousNames: ['RED LOFT LIMITED'],
+    });
+    expect(hitsFor([renamed]).map((h) => h.tier)).toEqual(['B']);
+    expect(hitsFor([{ ...renamed, companyNumber: '09999999' }])).toEqual([]);
+  });
+
+  // Before the number was read here, only the partnership was a hit and the entry was joined to it.
+  test('number and designation disagreeing in one town decide nothing', () => {
+    const out = pickForOrg(hitsFor([limited, partnership]), 'London', null);
+    expect(out.kind).toBe('tied');
+  });
+
+  test('the place decides between the numbered company and the one of the kind', () => {
+    const picked = (companies: SnapshotCompany[]) => {
+      const out = pickForOrg(hitsFor(companies), 'London', null);
+      return out.kind === 'picked' ? out.hit.company.companyNumber : out.kind;
+    };
+    expect(picked([limited, { ...partnership, postTown: 'LEEDS' }])).toBe(
+      '06509705',
+    );
+    expect(picked([{ ...limited, postTown: 'LEEDS' }, partnership])).toBe(
+      'OC301687',
+    );
+  });
+});
+
+describe('verifyAgainstLive', () => {
+  const live = (over: Record<string, unknown> = {}) => ({
+    company_number: '06509705',
+    company_name: 'RED LOFT LIMITED',
+    company_status: 'active',
+    registered_office_address: { locality: 'London' },
+    ...over,
+  });
+
+  test('Fortnum & Mason Plc verifies against the long form at exact', () => {
+    const profile = live({
+      company_number: '00084909',
+      company_name: 'FORTNUM & MASON PUBLIC LIMITED COMPANY',
+    });
+    expect(
+      verifyAgainstLive(entry('Fortnum & Mason Plc'), profile)?.matchMethod,
+    ).toBe('exact');
+  });
+
+  test('Red Loft LLP does not verify against the company of the same name', () => {
+    expect(verifyAgainstLive(entry('Red Loft LLP'), live())).toBeNull();
+  });
+
+  // Made-up entry on a real company: the entry's own number says which body it is.
+  test('the company whose number the entry gives verifies whatever designation it states', () => {
+    const numbered = entry('Red Loft LLP (Co Reg: 06509705)');
+    expect(verifyAgainstLive(numbered, live())?.matchMethod).toBe('exact');
+    expect(
+      verifyAgainstLive(numbered, live({ company_number: '09999999' })),
+    ).toBeNull();
+  });
+
+  test('Galliford Try Plc verifies on the previous name of the company since re-registered', () => {
+    const profile = live({
+      company_number: '00836539',
+      company_name: 'GALLIFORD TRY LIMITED',
+      previous_company_names: [{ name: 'GALLIFORD TRY PLC' }],
+    });
+    expect(
+      verifyAgainstLive(entry('Galliford Try Plc'), profile)?.matchMethod,
+    ).toBe('previous_name');
+  });
+
+  // Made-up names: a typo is only accepted for an active company in the sponsor's own place.
+  test('a near-miss needs an active company in the sponsor’s place', () => {
+    const typo = entry('Northgate Bakerry Limited', { townCity: 'Leeds' });
+    const bakery = (over: Record<string, unknown> = {}) =>
+      live({
+        company_number: '00000042',
+        company_name: 'NORTHGATE BAKERY LIMITED',
+        registered_office_address: { locality: 'Leeds' },
+        ...over,
+      });
+    expect(verifyAgainstLive(typo, bakery())?.matchMethod).toBe('fuzzy_edit');
+    expect(
+      verifyAgainstLive(typo, bakery({ company_status: 'dissolved' })),
+    ).toBeNull();
+    expect(
+      verifyAgainstLive(
+        typo,
+        bakery({ registered_office_address: { locality: 'York' } }),
+      ),
+    ).toBeNull();
   });
 });
 

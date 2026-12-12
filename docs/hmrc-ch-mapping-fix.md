@@ -1748,7 +1748,13 @@ The kind a designation names is kept as evidence (`nameSameKind`):
   mis-stated kind cannot be told from a namesake the search returned in the
   right body's place. A join already made stays.
 - The company whose number the register's own entry gives is compared without
-  the register's designation: the number says which body it is.
+  the register's designation: the number says which body it is. The resolver,
+  the bulk matcher's index and its live check read it through one function
+  (`registerNameFor`), and the pick never passes that company over for its
+  designation. Where a namesake of the kind the name states matches too,
+  number and name disagree and the row goes to review unless the place
+  decides, as before the kind was read. 17 register names carry a number
+  today, each joined to it and of the kind it states.
 - Among the best-scored candidates of the accepted tier, one of the kind the
   register's name states comes first, ahead of the locality tiebreak
   (`pickCandidate`). The active-status preference still comes before both.

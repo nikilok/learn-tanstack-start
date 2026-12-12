@@ -52,18 +52,13 @@ import {
   SNAPSHOT_INDEX_URL,
   snapshotUrlCandidates,
 } from '../src/lib/bulk-match/snapshot-url.ts';
+import { verifyAgainstLive } from '../src/lib/bulk-match/verify-live.ts';
 import {
   isUnsupportedNameOnlyMatch,
   type RegisteredOffice,
 } from '../src/lib/hmrc-ch/name-only-guard.ts';
 import {
-  type CHCandidate,
   isInexactOtherKind,
-  matchesHmrcLocality,
-  matchTierA,
-  matchTierASquash,
-  matchTierB,
-  matchTierD,
   parseHmrcName,
   squashForComparison,
 } from '../src/lib/hmrc-ch/pipeline.ts';
@@ -325,53 +320,6 @@ async function fetchExisting(org: string): Promise<ExistingMapping | null> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Live re-verification — snapshot staleness can never commit a wrong match
-// ─────────────────────────────────────────────────────────────────────────────
-
-type LiveVerdict = {
-  matchMethod: 'exact' | 'exact_squash' | 'previous_name' | 'fuzzy_edit';
-  matchScore: number;
-};
-
-function verifyAgainstLive(
-  legal: string,
-  profile: CHFullProfile,
-  townCity: string | null,
-  county: string | null,
-): LiveVerdict | null {
-  const address = (profile.registered_office_address ?? {}) as {
-    locality?: string;
-    region?: string;
-  };
-  const cand: CHCandidate = {
-    company_number: profile.company_number,
-    company_name: profile.company_name,
-    company_status: profile.company_status ?? null,
-    previous_company_names:
-      (profile.previous_company_names as { name: string }[] | undefined)?.map(
-        (p) => p.name,
-      ) ?? null,
-    locality: address.locality ?? null,
-    region: address.region ?? null,
-  };
-  const a = matchTierA(legal, cand);
-  if (a !== null) return { matchMethod: 'exact', matchScore: a };
-  const a2 = matchTierASquash(legal, cand);
-  if (a2 !== null) return { matchMethod: 'exact_squash', matchScore: a2 };
-  const b = matchTierB(legal, cand);
-  if (b !== null) return { matchMethod: 'previous_name', matchScore: b };
-  // Fuzzy evidence keeps its resolver gates live: active + locality.
-  if (
-    profile.company_status === 'active' &&
-    matchesHmrcLocality(cand, townCity, county)
-  ) {
-    const d = matchTierD(legal, cand);
-    if (d !== null) return { matchMethod: 'fuzzy_edit', matchScore: d };
-  }
-  return null;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Main
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -401,6 +349,7 @@ for (const row of backlogRows) {
     organisationName: row.organisation_name,
     legal: parsed.parsedLegal,
     squash,
+    registerNumber: parsed.companyNumberHint,
     townCity: row.town_city,
     county: row.county,
   });
@@ -528,19 +477,14 @@ for (let i = 0; i < toVerify.length; i += 1) {
       continue;
     }
     const profile = res.data as CHFullProfile;
-    const verdict = verifyAgainstLive(
-      pick.entry.legal,
-      profile,
-      pick.entry.townCity,
-      pick.entry.county,
-    );
+    const verdict = verifyAgainstLive(pick.entry, profile);
     if (!verdict) {
       verifyMismatch += 1;
       continue;
     }
     verifiedConfirmed += 1;
 
-    const registerNumber = parseHmrcName(org).companyNumberHint;
+    const { registerNumber } = pick.entry;
     if (
       isInexactOtherKind({
         matchMethod: verdict.matchMethod,

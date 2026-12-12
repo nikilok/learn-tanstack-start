@@ -1490,6 +1490,107 @@ describe('resolveOneSponsor — legal designations in long form', () => {
     });
   });
 
+  /** Two made-up companies of one name and one town: a Limited numbered 00000042 and a PLC. */
+  const northgates = () =>
+    makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            {
+              company_number: '00000042',
+              title: 'NORTHGATE LIMITED',
+              company_status: 'active',
+              address: { locality: 'Leeds' },
+            },
+            {
+              company_number: '00000099',
+              title: 'NORTHGATE PLC',
+              company_status: 'active',
+              address: { locality: 'Leeds' },
+            },
+          ],
+        },
+      ],
+      [
+        '/company/00000042',
+        {
+          company_number: '00000042',
+          company_name: 'NORTHGATE LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Leeds' },
+        },
+      ],
+      [
+        '/company/00000099',
+        {
+          company_number: '00000099',
+          company_name: 'NORTHGATE PLC',
+          company_status: 'active',
+          registered_office_address: { locality: 'Leeds' },
+        },
+      ],
+    ]);
+
+  // The number says the Limited, the name says the PLC: as before the kind was read, neither is joined unseen.
+  test('a register number and a designation that disagree leave both companies for review', async () => {
+    const { fetchApi } = northgates();
+
+    const result = await resolveOneSponsor(
+      'Northgate PLC (Co Reg: 00000042)',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+    if (result.verdict !== 'human_review') return;
+    expect(
+      result.contenders.map((c) => c.candidate.company_number).sort(),
+    ).toEqual(['00000042', '00000099']);
+  });
+
+  test('a register number that is neither company’s leaves the PLC to the name', async () => {
+    const { fetchApi } = northgates();
+
+    const result = await resolveOneSponsor(
+      'Northgate PLC (Co Reg: 00000077)',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00000099',
+      matchMethod: 'exact',
+    });
+  });
+
+  test('a numbered entry’s designation in full-width letters is the same designation', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [] }],
+      [
+        '/company/00000042',
+        {
+          company_number: '00000042',
+          company_name: 'NORTHGATE LIMITED',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'NORTHGATE ＬＬＰ (Co Reg: 00000042)',
+      noLocation,
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00000042',
+      matchMethod: 'exact',
+    });
+  });
+
   // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
   test('kind and place that disagree leave the candidates for review', async () => {
     const items: SearchItem[] = [

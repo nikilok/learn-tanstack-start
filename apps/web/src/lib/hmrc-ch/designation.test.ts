@@ -187,4 +187,10 @@ describe('endsWithDesignation', () => {
       expect(endsWithDesignation(name)).toBe(false);
     },
   );
+
+  // The squash tier accepts these letters, so the reader that follows it reads them too.
+  test('letters the comparison folds are read as it reads them', () => {
+    expect(endsWithDesignation('Red Loft ＬＬＰ')).toBe(true);
+    expect(endsWithDesignation('Ｒｅｄ Ｌｏｆｔ')).toBe(false);
+  });
 });

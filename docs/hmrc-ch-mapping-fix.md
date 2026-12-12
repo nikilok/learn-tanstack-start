@@ -1727,7 +1727,9 @@ kind of body it names. Both readers are built from it:
 - **The place guard** asks whether a name carries a designation at all, in
   any form, as before. `CCC`, `LP`, `LIMITED PARTNERSHIP` and `UNLIMITED` are
   read there only: each is also an ordinary word or a club's initials, so the
-  matcher leaves them on the name.
+  matcher leaves them on the name. One thing is new there: it reads the
+  letters as the squash key folds them, so a designation typed in full-width
+  letters, which that tier already joined, counts as one.
 
 The kind a designation names is kept as evidence (`nameSameKind`):
 

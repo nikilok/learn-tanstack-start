@@ -1591,6 +1591,48 @@ describe('resolveOneSponsor — legal designations in long form', () => {
     });
   });
 
+  // Made-up entry on a real partnership, no place given: the designation's width must not decide the outcome.
+  test.each([
+    ['Red Loft LLP', 'exact'],
+    ['Red Loft ＬＬＰ', 'exact_squash'],
+  ])(
+    '%s is joined to the partnership without a place to bear it out',
+    async (name, matchMethod) => {
+      const { fetchApi } = makeFetch([
+        [
+          '/search/companies',
+          {
+            items: [
+              {
+                company_number: 'OC301687',
+                title: 'RED LOFT LLP',
+                company_status: 'active',
+                address: { locality: 'London' },
+              },
+            ],
+          },
+        ],
+        [
+          '/company/OC301687',
+          {
+            company_number: 'OC301687',
+            company_name: 'RED LOFT LLP',
+            company_status: 'active',
+            registered_office_address: { locality: 'London' },
+          },
+        ],
+      ]);
+
+      const result = await resolveOneSponsor(name, noLocation, fetchApi);
+
+      expect(result).toMatchObject({
+        verdict: 'verified',
+        companyNumber: 'OC301687',
+        matchMethod,
+      });
+    },
+  );
+
   // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
   test('kind and place that disagree leave the candidates for review', async () => {
     const items: SearchItem[] = [

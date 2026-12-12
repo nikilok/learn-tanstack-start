@@ -91,6 +91,11 @@ export function withoutDesignation(name: string): string {
   return name.normalize('NFKC').replace(DESIGNATION_END_LOOSE, '');
 }
 
+/** A name as the squash key folds it, so a reader here sees the letters that key compares. */
+function folded(name: string): string {
+  return name.normalize('NFKD');
+}
+
 const ANY_FORM_END = new RegExp(
   `\\b(?:${anyOf(FORMS)})[.,\\s]*\\)?[.,\\s]*$`,
   'i',
@@ -98,7 +103,7 @@ const ANY_FORM_END = new RegExp(
 
 /** Whether a name ends with a designation in any form, a closing bracket or stray punctuation after it allowed. */
 export function endsWithDesignation(name: string): boolean {
-  return ANY_FORM_END.test(name);
+  return ANY_FORM_END.test(folded(name));
 }
 
 const KIND_ENDS: readonly { kind: DesignationKind; end: RegExp }[] =
@@ -109,11 +114,10 @@ const KIND_ENDS: readonly { kind: DesignationKind; end: RegExp }[] =
 
 /** The kind of body a name's designation names; null when it ends with none that names are compared without. */
 export function designationKind(name: string): DesignationKind | null {
-  // Folded as the squash key folds it, so letters that key reads are read here too.
-  const folded = name.normalize('NFKD');
+  const read = folded(name);
   let found: { kind: DesignationKind; at: number } | null = null;
   for (const { kind, end } of KIND_ENDS) {
-    const at = folded.search(end);
+    const at = read.search(end);
     // The form starting earliest is the whole designation: "Limited Liability Partnership", not its last word.
     if (at !== -1 && (found === null || at < found.at)) found = { kind, at };
   }

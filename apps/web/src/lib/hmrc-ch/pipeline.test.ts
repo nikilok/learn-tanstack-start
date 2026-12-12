@@ -437,11 +437,29 @@ describe('legal designations — long and short forms are one', () => {
     );
   });
 
-  test('a name that states no kind matches a company of any', () => {
+  test('a register name that states no kind matches a company of any', () => {
     expect(matchTierA('Red Loft', cand('RED LOFT LIMITED'))).toBe(1.0);
     expect(
       matchTierA('Red Loft', cand('RED LOFT LIMITED LIABILITY PARTNERSHIP')),
     ).toBe(1.0);
+  });
+
+  // A charity is registered as "SPECTRA": an unmapped sponsor named as the C.I.C. would have been joined to it.
+  test('a register name that states a CIC, PLC or LLP is not a company whose name states none', () => {
+    const charity = cand('SPECTRA', { company_status: null });
+    expect(matchTierA('Spectra C.I.C.', charity)).toBeNull();
+    expect(matchTierASquash('Spectra C.I.C.', charity)).toBeNull();
+    expect(matchTierA('Halma Plc', cand('HALMA'))).toBeNull();
+    expect(
+      matchTierB(
+        'Halma Plc',
+        cand('OTHER LIMITED', { previous_company_names: ['HALMA'] }),
+      ),
+    ).toBeNull();
+  });
+
+  test('"Limited" may be left off a registered name', () => {
+    expect(matchTierA('Spectra Limited', cand('SPECTRA'))).toBe(1.0);
   });
 
   test('token similarity still carries a name the register gives another kind', () => {
@@ -510,13 +528,13 @@ describe('ofRegisterKind', () => {
   const numbers = (candidates: ScoredCandidate[]) =>
     candidates.map((c) => c.candidate.company_number);
 
-  // Both names equal the register's once the designation is off: one states its kind, one states none.
-  test('Spectra C.I.C. is the CIC, not the charity of the same name', () => {
-    const kept = ofRegisterKind('Spectra C.I.C.', [
-      scored('SPECTRA', 'CE010648'),
-      scored('SPECTRA C.I.C.', '07975254'),
+  // Made-up names. Both equal the register's once the designation is off: one states its kind, one states none.
+  test('a register name ending Ltd is the Limited, not the body registered under the bare name', () => {
+    const kept = ofRegisterKind('Smith & Jones Ltd', [
+      scored('SMITH & JONES', 'CE000001'),
+      scored('SMITH & JONES LIMITED', '01111111'),
     ]);
-    expect(numbers(kept)).toEqual(['07975254']);
+    expect(numbers(kept)).toEqual(['01111111']);
   });
 
   // Made-up names: an inexact tier does not read the kind, so two kinds can tie there.

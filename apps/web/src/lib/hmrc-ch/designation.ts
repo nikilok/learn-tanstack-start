@@ -114,10 +114,16 @@ export function designationKind(name: string): DesignationKind | null {
   return found?.kind ?? null;
 }
 
-/** Whether two names can be one body's: their designations name the same kind, or either states none. */
-export function nameSameKind(a: string, b: string): boolean {
-  const kindA = designationKind(a);
-  if (kindA === null) return true;
-  const kindB = designationKind(b);
-  return kindB === null || kindA === kindB;
+/**
+ * Whether a register name and a company's name, as Companies House holds it,
+ * can be one body's. A register name that states no kind fits any company.
+ * One that states a kind needs a company of that kind; a company whose name
+ * states none fits only "Limited", the one designation a registered name may
+ * leave off. "Spectra C.I.C." is not the charity registered as "SPECTRA".
+ */
+export function nameSameKind(register: string, company: string): boolean {
+  const stated = designationKind(register);
+  if (stated === null) return true;
+  const kind = designationKind(company);
+  return kind === null ? stated === 'limited' : kind === stated;
 }

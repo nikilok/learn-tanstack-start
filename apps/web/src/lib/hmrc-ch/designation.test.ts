@@ -57,20 +57,35 @@ describe('nameSameKind', () => {
   test.each([
     ['Fortnum & Mason Plc', 'FORTNUM & MASON PUBLIC LIMITED COMPANY'],
     ['Wern Vets Ltd', 'WERN VETS CYF'],
+    // A register name that states no kind fits a company of any.
     ['Oxford Downs Cricket Club', 'OXFORD DOWNS CRICKET CLUB CIC'],
-    ['RED LOFT LIMITED LIABILITY PARTNERSHIP', 'Red Loft'],
-  ])('%s and %s can be one body’s names', (a, b) => {
-    expect(nameSameKind(a, b)).toBe(true);
+    ['Red Loft', 'RED LOFT LIMITED LIABILITY PARTNERSHIP'],
+    // "Limited" is the one designation a registered name may leave off.
+    ['Spectra Limited', 'SPECTRA'],
+  ])('the register’s %s can be the company %s', (register, company) => {
+    expect(nameSameKind(register, company)).toBe(true);
   });
 
   test.each([
     ['Red Loft LLP', 'RED LOFT LIMITED'],
     ['Prudential PLC', 'PRUDENTIAL LIMITED'],
     ['Interneuron CIC', 'INTERNEURON LIMITED'],
-  ])('%s and %s are two bodies’ names', (a, b) => {
+  ])('%s and %s are two bodies’ names, either way round', (a, b) => {
     expect(nameSameKind(a, b)).toBe(false);
     expect(nameSameKind(b, a)).toBe(false);
   });
+
+  // A charity is registered under the bare name; the register's entry is the C.I.C.
+  test.each([
+    ['Spectra C.I.C.', 'SPECTRA'],
+    ['Halma Plc', 'HALMA'],
+    ['Red Loft LLP', 'RED LOFT'],
+  ])(
+    'the register’s %s is not a body registered as %s',
+    (register, company) => {
+      expect(nameSameKind(register, company)).toBe(false);
+    },
+  );
 });
 
 describe('DESIGNATION_END', () => {

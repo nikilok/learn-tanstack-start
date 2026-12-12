@@ -1373,6 +1373,60 @@ describe('resolveOneSponsor — legal designations in long form', () => {
     });
   });
 
+  // The search for "Spectra C.I.C." returns a charity registered as "SPECTRA" and, some days, not the C.I.C. itself.
+  const spectraStub = {
+    company_number: 'CE010648',
+    title: 'SPECTRA',
+  };
+
+  test('Spectra C.I.C. is left unmatched when only the bare-named charity is returned', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [spectraStub] }],
+      [
+        '/company/CE010648',
+        { company_number: 'CE010648', company_name: 'SPECTRA' },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Spectra C.I.C.', london, fetchApi);
+
+    expect(result.verdict).toBe('no_match');
+  });
+
+  test('Spectra C.I.C. resolves to the C.I.C. when both are returned', async () => {
+    const { fetchApi } = makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            spectraStub,
+            {
+              company_number: '07975254',
+              title: 'SPECTRA C.I.C.',
+              company_status: 'active',
+            },
+          ],
+        },
+      ],
+      [
+        '/company/07975254',
+        {
+          company_number: '07975254',
+          company_name: 'SPECTRA C.I.C.',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Spectra C.I.C.', london, fetchApi);
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '07975254',
+      matchMethod: 'exact',
+    });
+  });
+
   // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
   test('kind and place that disagree leave the candidates for review', async () => {
     const items: SearchItem[] = [

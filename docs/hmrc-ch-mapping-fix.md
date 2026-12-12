@@ -1732,7 +1732,11 @@ kind of body it names. Both readers are built from it:
 The kind a designation names is kept as evidence (`nameSameKind`):
 
 - Two names that state different kinds of body are not one name in Tiers A,
-  A2 and B. A name that states no kind matches a company of any.
+  A2 and B. A register name that states no kind matches a company of any.
+- A company whose name states none fits a register name that states
+  `Limited` and no other: that is the one designation a registered name may
+  leave off. `Spectra C.I.C.` is not the charity registered as `SPECTRA`,
+  which the search returns for it.
 - A previous name counts only when it is of the register's kind too, which is
   how a re-registered company is still found: `Galliford Try Plc` is
   `GALLIFORD TRY LIMITED`, once `GALLIFORD TRY PLC`.

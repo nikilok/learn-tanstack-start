@@ -2,6 +2,8 @@
  * The place check on a match made on the name alone. Pure, no I/O.
  */
 
+import { endsWithDesignation } from './designation';
+
 /** The methods that accept a company on its name alone. */
 export const NAME_ONLY_METHODS: ReadonlySet<string> = new Set([
   'exact',
@@ -10,8 +12,6 @@ export const NAME_ONLY_METHODS: ReadonlySet<string> = new Set([
   'token_sim',
 ]);
 
-const SUFFIX_END =
-  /\b(?:LIMITED|LTD|L\.T\.D|LLP|L\.L\.P|LIMITED\s+LIABILITY\s+PARTNERSHIP|LIMITED\s+PARTNERSHIP|PLC|P\.L\.C|PUBLIC\s+LIMITED\s+COMPANY|CIC|C\.I\.C|COMMUNITY\s+INTEREST\s+COMPANY|CYF|CYFYNGEDIG|CCC|UNLIMITED|LP)[.,\s]*\)?[.,\s]*$/i;
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
 const NON_ALNUM_RUN = /[^A-Z0-9]+/g;
 /** A place shorter than this must be a whole address line to count there. */
@@ -95,8 +95,8 @@ export function isUnsupportedNameOnlyMatch(match: NameOnlyMatch): boolean {
   if (match.registerNumber && match.registerNumber === match.companyNumber) {
     return false;
   }
-  if (SUFFIX_END.test(match.legalName)) return false;
-  if (!SUFFIX_END.test(match.companyName)) return false;
+  if (endsWithDesignation(match.legalName)) return false;
+  if (!endsWithDesignation(match.companyName)) return false;
 
   const { premises, address_line_1, address_line_2, locality, region } =
     match.office ?? {};

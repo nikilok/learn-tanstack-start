@@ -2,13 +2,20 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   type CHCandidate,
+  isInexactOtherKind,
   matchesHmrcLocality,
   matchTierA,
   matchTierASquash,
+  matchTierB,
+  matchTierC,
   matchTierD,
   normaliseForComparison,
   normaliseSearchQuery,
+  ofRegisterKind,
   parseHmrcName,
+  pickCandidate,
+  registerNameFor,
+  type ScoredCandidate,
   TIER_A2_SCORE,
 } from './pipeline';
 
@@ -329,5 +336,522 @@ describe('parseHmrcName — trailing numbers are only hints after a corporate su
     const p = parseHmrcName('SS Creative Solutions UK Ltd 15462184');
     expect(p.companyNumberHint).toBe('15462184');
     expect(p.parsedLegal).toBe('SS Creative Solutions UK Ltd');
+  });
+});
+
+describe('legal designations — long and short forms are one', () => {
+  // Unmapped from April to December 2026: every tier rejected the right company over the designation's form.
+  test('Fortnum & Mason Plc is FORTNUM & MASON PUBLIC LIMITED COMPANY', () => {
+    expect(
+      matchTierA(
+        'Fortnum & Mason Plc',
+        cand('FORTNUM & MASON PUBLIC LIMITED COMPANY'),
+      ),
+    ).toBe(1.0);
+  });
+
+  const exact: [string, string][] = [
+    ['Halma Plc', 'HALMA PUBLIC LIMITED COMPANY'],
+    ['Millcroft Services Plc', 'MILLCROFT SERVICES P.L.C.'],
+    ['Garrigues UK LLP', 'GARRIGUES UK LIMITED LIABILITY PARTNERSHIP'],
+    ['Wern Vets Ltd', 'WERN VETS CYF'],
+    ['Nant-y-Foel cyf', 'NANT-Y-FOEL CYFYNGEDIG'],
+    ['Oxford Downs Cricket Club', 'OXFORD DOWNS CRICKET CLUB CIC'],
+    [
+      "Birmingham Children's Trust",
+      "BIRMINGHAM CHILDREN'S TRUST COMMUNITY INTEREST COMPANY",
+    ],
+  ];
+  for (const [hmrc, ch] of exact) {
+    test(`"${hmrc}" = "${ch}"`, () => {
+      expect(matchTierA(hmrc, cand(ch))).toBe(1.0);
+    });
+  }
+
+  const squashed: [string, string][] = [
+    ['FW Thorpe', 'F.W. THORPE PUBLIC LIMITED COMPANY'],
+    ['Livewell Southwest (CIC)', 'LIVEWELL SOUTHWEST CIC'],
+    ['Corilla Plastics (Bridgend Ltd)', 'CORILLA PLASTICS (BRIDGEND) LIMITED'],
+    // Initials are not cut out of longer ones: both sides keep "RLLP".
+    ['Vinson & Elkins RLLP', 'VINSON & ELKINS R.L.L.P.'],
+  ];
+  for (const [hmrc, ch] of squashed) {
+    test(`"${hmrc}" ≡ "${ch}"`, () => {
+      expect(matchTierASquash(hmrc, cand(ch))).toBe(TIER_A2_SCORE);
+    });
+  }
+
+  // The register entry is made up; the previous name is the company's own.
+  test('a previous name is compared without its designation too', () => {
+    expect(
+      matchTierB(
+        'Prudential Corporation Plc',
+        cand('PRUDENTIAL PUBLIC LIMITED COMPANY', {
+          previous_company_names: [
+            'PRUDENTIAL CORPORATION PUBLIC LIMITED COMPANY',
+          ],
+        }),
+      ),
+    ).toBe(0.95);
+  });
+
+  // The register spelling is made up: a real name with its "and" written "&".
+  test('token similarity does not count the words of a long form', () => {
+    expect(
+      matchTierC(
+        'James Fisher & Sons plc',
+        cand('JAMES FISHER AND SONS PUBLIC LIMITED COMPANY'),
+      ),
+    ).toBe(1);
+  });
+
+  // Firms named as an LLP sat on a same-named company until December 2026.
+  test('names that state different kinds of body are not one name', () => {
+    for (const [hmrc, ch] of [
+      ['Red Loft LLP', 'RED LOFT LIMITED'],
+      ['Macfarlanes LLP', 'MACFARLANES LIMITED'],
+      ['Interneuron CIC', 'INTERNEURON LIMITED'],
+    ]) {
+      expect(matchTierA(hmrc, cand(ch))).toBeNull();
+      expect(matchTierASquash(hmrc, cand(ch))).toBeNull();
+      // An equal key is the squash tier's to claim or decline, never a near-miss.
+      expect(matchTierD(hmrc, cand(ch))).toBeNull();
+    }
+  });
+
+  // The register typed an "l" for the "I" and wrote "Limited" for the PLC.
+  test('a near-miss does not read the kind either', () => {
+    expect(
+      matchTierD(
+        'Atlantica Sustainable lnfrastructure Limited',
+        cand('ATLANTICA SUSTAINABLE INFRASTRUCTURE PLC'),
+      ),
+    ).toBe(0.9);
+  });
+
+  // The squash key folds full-width letters, so the kind is read off the folded name too.
+  test('a designation in full-width letters still states its kind', () => {
+    expect(
+      matchTierASquash('Red Loft ＬＬＰ', cand('RED LOFT LIMITED')),
+    ).toBeNull();
+    expect(matchTierASquash('Red Loft ＬＬＰ', cand('RED LOFT LLP'))).toBe(
+      TIER_A2_SCORE,
+    );
+  });
+
+  test('a register name that states no kind matches a company of any', () => {
+    expect(matchTierA('Red Loft', cand('RED LOFT LIMITED'))).toBe(1.0);
+    expect(
+      matchTierA('Red Loft', cand('RED LOFT LIMITED LIABILITY PARTNERSHIP')),
+    ).toBe(1.0);
+  });
+
+  // A charity is registered as "SPECTRA": an unmapped sponsor named as the C.I.C. would have been joined to it.
+  test('a register name that states a CIC, PLC or LLP is not a company whose name states none', () => {
+    const charity = cand('SPECTRA', { company_status: null });
+    expect(matchTierA('Spectra C.I.C.', charity)).toBeNull();
+    expect(matchTierASquash('Spectra C.I.C.', charity)).toBeNull();
+    expect(matchTierA('Halma Plc', cand('HALMA'))).toBeNull();
+    expect(
+      matchTierB(
+        'Halma Plc',
+        cand('OTHER LIMITED', { previous_company_names: ['HALMA'] }),
+      ),
+    ).toBeNull();
+  });
+
+  test('"Limited" may be left off a registered name', () => {
+    expect(matchTierA('Spectra Limited', cand('SPECTRA'))).toBe(1.0);
+  });
+
+  test('token similarity still carries a name the register gives another kind', () => {
+    expect(
+      matchTierC('volution Group Limited', cand('VOLUTION GROUP PLC')),
+    ).toBe(1);
+  });
+
+  // Joined to the holding company this way until December 2026.
+  test('a previous name of another kind is another body’s name', () => {
+    expect(
+      matchTierB(
+        'Prudential PLC',
+        cand('PRUDENTIAL AFRICA HOLDINGS LIMITED', {
+          previous_company_names: [
+            'PRUDENTIAL CORPORATION LIMITED',
+            'PRUDENTIAL LIMITED',
+          ],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  test('a re-registered company is found under its previous name of the register’s kind', () => {
+    const company = cand('GALLIFORD TRY LIMITED', {
+      previous_company_names: [
+        'GALLIFORD TRY PLC',
+        'GALLIFORD P L C',
+        'GALLIFORD BRINDLEY LIMITED',
+      ],
+    });
+    expect(matchTierA('Galliford Try Plc', company)).toBeNull();
+    expect(matchTierB('Galliford Try Plc', company)).toBe(0.95);
+  });
+
+  test('another company of the group is still another company', () => {
+    const sister = cand('FORTNUM AND MASON (LONDON) LIMITED');
+    expect(matchTierA('Fortnum & Mason Plc', sister)).toBeNull();
+    expect(matchTierASquash('Fortnum & Mason Plc', sister)).toBeNull();
+    expect(matchTierC('Fortnum & Mason Plc', sister)).toBeNull();
+  });
+
+  test('"Unlimited" stays part of a name', () => {
+    expect(matchTierA('Life Unlimited', cand('LIFE LIMITED'))).toBeNull();
+    expect(matchTierASquash('Life Unlimited', cand('LIFE LIMITED'))).toBeNull();
+  });
+
+  test('only the designation that ends a name comes off', () => {
+    expect(normaliseForComparison('DNIPRO UK LTD LIMITED')).toBe(
+      'DNIPRO UK LTD',
+    );
+  });
+});
+
+describe('ofRegisterKind', () => {
+  const scored = (
+    name: string,
+    companyNumber: string,
+    over: Partial<ScoredCandidate> = {},
+  ): ScoredCandidate => ({
+    candidate: cand(name, { company_number: companyNumber }),
+    tier: 'A',
+    score: 1,
+    ...over,
+  });
+  const numbers = (candidates: ScoredCandidate[]) =>
+    candidates.map((c) => c.candidate.company_number);
+
+  // Made-up names. Both equal the register's once the designation is off: one states its kind, one states none.
+  test('a register name ending Ltd is the Limited, not the body registered under the bare name', () => {
+    const kept = ofRegisterKind('Smith & Jones Ltd', null, [
+      scored('SMITH & JONES', 'CE000001'),
+      scored('SMITH & JONES LIMITED', '01111111'),
+    ]);
+    expect(numbers(kept)).toEqual(['01111111']);
+  });
+
+  // Made-up names: an inexact tier does not read the kind, so two kinds can tie there.
+  test('candidates of two kinds tied on token similarity narrow to the register’s', () => {
+    const kept = ofRegisterKind('Smith & Jones LLP', null, [
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
+      scored('SMITH AND JONES LLP', 'OC000001', { tier: 'C' }),
+    ]);
+    expect(numbers(kept)).toEqual(['OC000001']);
+  });
+
+  test('a register name that states no kind narrows nothing', () => {
+    const both = [
+      scored('SPECTRA', 'CE010648'),
+      scored('SPECTRA C.I.C.', '07975254'),
+    ];
+    expect(ofRegisterKind('Spectra', null, both)).toBe(both);
+  });
+
+  test('with no candidate of the kind, every candidate stands', () => {
+    const companies = [
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
+      scored('SMITH AND JONES CIC', '02222222', { tier: 'C' }),
+    ];
+    expect(ofRegisterKind('Smith & Jones LLP', null, companies)).toBe(
+      companies,
+    );
+  });
+
+  test('a weaker candidate of the kind does not displace the best-scored', () => {
+    const mixed = [
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C', score: 1 }),
+      scored('SMITH JONES PARTNERS LLP', 'OC000001', { tier: 'C', score: 0.9 }),
+    ];
+    expect(ofRegisterKind('Smith & Jones LLP', null, mixed)).toBe(mixed);
+  });
+
+  // "OTHER PLC" is made up. Both once held the name as a PLC; one re-registered as Limited.
+  test('previous-name matches are never narrowed by what the company is called now', () => {
+    const both = [
+      scored('GALLIFORD TRY LIMITED', '00836539', { tier: 'B', score: 0.95 }),
+      scored('OTHER PLC', '09999999', { tier: 'B', score: 0.95 }),
+    ];
+    expect(ofRegisterKind('Galliford Try Plc', null, both)).toBe(both);
+  });
+
+  // Made-up entry: the register names a PLC and gives the number of the Limited; a PLC of the name exists too.
+  test('the company whose number the register gives is not passed over for its designation', () => {
+    const both = [
+      scored('NORTHGATE LIMITED', '00000042'),
+      scored('NORTHGATE PLC', '00000099'),
+    ];
+    expect(numbers(ofRegisterKind('Northgate PLC', '00000042', both))).toEqual([
+      '00000042',
+      '00000099',
+    ]);
+  });
+
+  test('a register number that is no candidate’s narrows as the name alone does', () => {
+    const both = [
+      scored('NORTHGATE LIMITED', '00000042'),
+      scored('NORTHGATE PLC', '00000099'),
+    ];
+    expect(numbers(ofRegisterKind('Northgate PLC', '00000077', both))).toEqual([
+      '00000099',
+    ]);
+    expect(numbers(ofRegisterKind('Northgate PLC', null, both))).toEqual([
+      '00000099',
+    ]);
+  });
+
+  test('the numbered company alone narrows nothing when no candidate is of the kind', () => {
+    const companies = [
+      scored('NORTHGATE LIMITED', '00000042', { tier: 'C' }),
+      scored('NORTHGATE GROUP CIC', '00000099', { tier: 'C' }),
+    ];
+    expect(ofRegisterKind('Northgate LLP', '00000042', companies)).toBe(
+      companies,
+    );
+  });
+});
+
+describe('pickCandidate', () => {
+  const placed = (
+    name: string,
+    companyNumber: string,
+    locality: string,
+    over: Partial<ScoredCandidate> = {},
+  ): ScoredCandidate => ({
+    candidate: cand(name, { company_number: companyNumber, locality }),
+    tier: 'C',
+    score: 1,
+    ...over,
+  });
+  const company = (picked: ScoredCandidate | 'tied') =>
+    picked === 'tied' ? 'tied' : picked.candidate.company_number;
+
+  // Made-up names throughout, but for Galliford Try.
+  const partnership = (town: string) =>
+    placed('SMITH AND JONES LLP', 'OC000001', town);
+  const limited = (town: string) =>
+    placed('SMITH & JONES LIMITED', '01111111', town);
+
+  test('the kind decides where the place cannot', () => {
+    const both = [limited('London'), partnership('London')];
+    expect(
+      company(pickCandidate('Smith & Jones LLP', null, both, 'London', null)),
+    ).toBe('OC000001');
+    expect(
+      company(pickCandidate('Smith & Jones LLP', null, both, 'Hull', null)),
+    ).toBe('OC000001');
+    expect(
+      company(pickCandidate('Smith & Jones LLP', null, both, null, null)),
+    ).toBe('OC000001');
+  });
+
+  test('kind and place that agree pick the one candidate', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(
+      company(pickCandidate('Smith & Jones LLP', null, both, 'London', null)),
+    ).toBe('OC000001');
+  });
+
+  test('the kind never overrules the place: the two disagreeing decide nothing', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(pickCandidate('Smith & Jones LLP', null, both, 'Leeds', null)).toBe(
+      'tied',
+    );
+  });
+
+  test('a county borne out by the passed-over candidate alone disagrees too', () => {
+    const both = [
+      placed('SMITH & JONES LIMITED', '01111111', 'Otley', {
+        candidate: cand('SMITH & JONES LIMITED', {
+          company_number: '01111111',
+          locality: 'Otley',
+          region: 'West Yorkshire',
+        }),
+      }),
+      partnership('London'),
+    ];
+    expect(
+      pickCandidate('Smith & Jones LLP', null, both, 'Leeds', 'West Yorkshire'),
+    ).toBe('tied');
+  });
+
+  test('a town among the kept candidates outweighs a county among the passed over', () => {
+    const both = [
+      placed('SMITH & JONES LIMITED', '01111111', 'Otley', {
+        candidate: cand('SMITH & JONES LIMITED', {
+          company_number: '01111111',
+          locality: 'Otley',
+          region: 'West Yorkshire',
+        }),
+      }),
+      partnership('Leeds'),
+    ];
+    expect(
+      company(
+        pickCandidate(
+          'Smith & Jones LLP',
+          null,
+          both,
+          'Leeds',
+          'West Yorkshire',
+        ),
+      ),
+    ).toBe('OC000001');
+  });
+
+  test('a register name that states no kind is the locality tiebreak alone', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(
+      company(pickCandidate('Smith & Jones', null, both, 'Leeds', null)),
+    ).toBe('01111111');
+    expect(pickCandidate('Smith & Jones', null, both, 'Hull', null)).toBe(
+      'tied',
+    );
+  });
+
+  // "OTHER PLC" is made up: before the fix it took the join from the re-registered company in the sponsor's own town.
+  test('a previous-name tie goes to the company in the sponsor’s town, whatever each is called now', () => {
+    const both = [
+      placed('GALLIFORD TRY LIMITED', '00836539', 'Uxbridge', {
+        tier: 'B',
+        score: 0.95,
+      }),
+      placed('OTHER PLC', '09999999', 'York', { tier: 'B', score: 0.95 }),
+    ];
+    expect(
+      company(
+        pickCandidate('Galliford Try Plc', null, both, 'Uxbridge', 'Middlesex'),
+      ),
+    ).toBe('00836539');
+  });
+
+  test('one candidate is picked whatever it states', () => {
+    expect(
+      company(
+        pickCandidate(
+          'Smith & Jones LLP',
+          null,
+          [limited('Leeds')],
+          'Hull',
+          null,
+        ),
+      ),
+    ).toBe('01111111');
+  });
+
+  // Made-up entry: the number says the Limited, the name says the PLC, and both stand in the sponsor's town.
+  test('the register’s own number and its designation disagreeing decide nothing', () => {
+    const both = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'Leeds', { tier: 'A' }),
+    ];
+    expect(
+      pickCandidate('Northgate PLC', '00000042', both, 'Leeds', null),
+    ).toBe('tied');
+    expect(pickCandidate('Northgate PLC', '00000042', both, null, null)).toBe(
+      'tied',
+    );
+  });
+
+  test('a register number that is neither candidate’s leaves the kind to decide', () => {
+    const both = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'Leeds', { tier: 'A' }),
+    ];
+    expect(
+      company(pickCandidate('Northgate PLC', '00000077', both, 'Leeds', null)),
+    ).toBe('00000099');
+  });
+
+  test('the place decides between the numbered company and the one of the kind', () => {
+    const apart = [
+      placed('NORTHGATE LIMITED', '00000042', 'Leeds', { tier: 'A' }),
+      placed('NORTHGATE PLC', '00000099', 'York', { tier: 'A' }),
+    ];
+    expect(
+      company(pickCandidate('Northgate PLC', '00000042', apart, 'Leeds', null)),
+    ).toBe('00000042');
+    expect(
+      company(pickCandidate('Northgate PLC', '00000042', apart, 'York', null)),
+    ).toBe('00000099');
+  });
+});
+
+describe('registerNameFor', () => {
+  const numbered = cand('NORTHGATE LIMITED', { company_number: '00000042' });
+
+  // Made-up entry: the number says which body it is, whatever the name states.
+  test('the company the register numbers is compared without the entry’s designation', () => {
+    const name = registerNameFor('Northgate LLP', '00000042', '00000042');
+    expect(name).toBe('Northgate');
+    expect(matchTierA(name, numbered)).not.toBeNull();
+  });
+
+  test('any other company is compared with the name as the register writes it', () => {
+    expect(registerNameFor('Northgate LLP', '00000042', '00000099')).toBe(
+      'Northgate LLP',
+    );
+    expect(registerNameFor('Northgate LLP', null, '00000042')).toBe(
+      'Northgate LLP',
+    );
+    expect(registerNameFor('Northgate LLP', undefined, '00000042')).toBe(
+      'Northgate LLP',
+    );
+  });
+
+  // The squash key folds full-width letters, so the numbered company must not depend on their width.
+  test('a designation in full-width letters comes off as well', () => {
+    const name = registerNameFor('NORTHGATE ＬＬＰ', '00000042', '00000042');
+    expect(name).toBe('NORTHGATE');
+    expect(matchTierA(name, numbered)).not.toBeNull();
+  });
+});
+
+describe('isInexactOtherKind', () => {
+  const match = (
+    over: Partial<Parameters<typeof isInexactOtherKind>[0]> = {},
+  ) => ({
+    matchMethod: 'token_sim',
+    legalName: 'Irwin Mitchell LLP',
+    companyName: 'IRWIN MITCHELL LIMITED',
+    registerNumber: null,
+    companyNumber: '06789204',
+    ...over,
+  });
+
+  // The search does not always return the partnership; the company of the same name is then the only candidate.
+  test('token similarity on a company of another kind is a namesake until looked at', () => {
+    expect(isInexactOtherKind(match())).toBe(true);
+    expect(isInexactOtherKind(match({ matchMethod: 'fuzzy_edit' }))).toBe(true);
+  });
+
+  test.each(['exact', 'exact_squash', 'previous_name'])(
+    'the %s tier reads the kind for itself',
+    (matchMethod) => {
+      expect(isInexactOtherKind(match({ matchMethod }))).toBe(false);
+    },
+  );
+
+  test('a company of the register’s kind, or a register name stating none, is not one', () => {
+    expect(
+      isInexactOtherKind(match({ companyName: 'IRWIN & MITCHELL LLP' })),
+    ).toBe(false);
+    expect(isInexactOtherKind(match({ legalName: 'Irwin Mitchell' }))).toBe(
+      false,
+    );
+  });
+
+  test('the company whose number the register gives is never one', () => {
+    expect(isInexactOtherKind(match({ registerNumber: '06789204' }))).toBe(
+      false,
+    );
   });
 });

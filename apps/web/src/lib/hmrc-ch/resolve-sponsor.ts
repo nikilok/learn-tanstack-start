@@ -25,9 +25,12 @@
  *   7. If no active A/A2/B: Tier C across all candidates (token-set Jaccard)
  *   8. If nothing active yet: Tier D (squashed edit distance ≤ 1-2) — ACTIVE
  *      candidates with corroborating locality only, no inactive fallback
- *   9. Locality tiebreak when multiple candidates pass at the same tier
+ *   9. When multiple candidates pass at the same tier: one of the kind of body
+ *      the register's name states first (designation.ts), then the locality
+ *      tiebreak; kind and place that disagree decide nothing (pickCandidate)
  *  10. A name-only winner with nothing of the sponsor's place behind it goes
- *      to human_review (see name-only-guard.ts)
+ *      to human_review (see name-only-guard.ts), and so does an inexact-tier
+ *      winner whose name states another kind of body than the register's
  *  11. A winner the register types as an overseas company lands on its one
  *      open UK establishment, by the register's own link (uk-establishment.ts)
  *  12. Fail closed if no verified match
@@ -41,6 +44,7 @@ import {
 import { isUnsupportedNameOnlyMatch } from './name-only-guard';
 import {
   type CHCandidate,
+  isInexactOtherKind,
   matchesHmrcLocality,
   matchTierA,
   matchTierASquash,
@@ -49,7 +53,8 @@ import {
   matchTierD,
   normaliseSearchQuery,
   parseHmrcName,
-  pickByLocality,
+  pickCandidate,
+  registerNameFor,
   type ScoredCandidate,
 } from './pipeline';
 import {
@@ -352,9 +357,13 @@ async function resolveFrom(
   // dissolved-namesake trap.
   // ───────────────────────────────────────────────────────────────────────
 
+  /** The register name a candidate is compared with (registerNameFor). */
+  const nameFor = (cand: CHCandidate) =>
+    registerNameFor(legal, parsed.companyNumberHint, cand.company_number);
+
   const tierA: ScoredCandidate[] = [];
   for (const cand of candidates) {
-    const a = matchTierA(legal, cand);
+    const a = matchTierA(nameFor(cand), cand);
     if (a !== null) tierA.push({ candidate: cand, tier: 'A', score: a });
   }
   const tierAActive = tierA.filter((s) => isActive(s.candidate.company_status));
@@ -365,7 +374,7 @@ async function resolveFrom(
   const tierA2: ScoredCandidate[] = [];
   if (tierAActive.length === 0) {
     for (const cand of candidates) {
-      const a2 = matchTierASquash(legal, cand);
+      const a2 = matchTierASquash(nameFor(cand), cand);
       if (a2 !== null) tierA2.push({ candidate: cand, tier: 'A2', score: a2 });
     }
   }
@@ -388,7 +397,7 @@ async function resolveFrom(
       if (!profile) continue;
       profilesByNumber.set(profile.company_number, profile);
       const cand = profileToCandidate(profile);
-      const b = matchTierB(legal, cand);
+      const b = matchTierB(nameFor(cand), cand);
       if (b !== null) tierB.push({ candidate: cand, tier: 'B', score: b });
     }
   }
@@ -450,7 +459,9 @@ async function resolveFrom(
     return { verdict: 'no_match', queryUsed: searchQuery, topResults };
   }
 
-  const picked = pickByLocality(
+  const picked = pickCandidate(
+    legal,
+    parsed.companyNumberHint,
     acceptedTier,
     hmrcLocation.townCity ?? null,
     hmrcLocation.county ?? null,
@@ -489,6 +500,13 @@ async function resolveFrom(
             : 'token_sim';
 
   if (
+    isInexactOtherKind({
+      matchMethod,
+      legalName: legal,
+      companyName: verifiedProfile.company_name,
+      registerNumber: parsed.companyNumberHint,
+      companyNumber: verifiedNumber,
+    }) ||
     isUnsupportedNameOnlyMatch({
       legalName: legal,
       registerNumber: parsed.companyNumberHint,

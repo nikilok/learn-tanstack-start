@@ -56,6 +56,23 @@ describe('isUnsupportedNameOnlyMatch', () => {
     expect(isUnsupportedNameOnlyMatch(match({ legalName }))).toBe(false);
   });
 
+  // Made-up entry on a real partnership: the squash tier joins both widths, so both name the legal entity.
+  test.each(['Red Loft LLP', 'Red Loft ＬＬＰ'])(
+    'a designation in either width of letter is a suffix of its own: %s',
+    (legalName) => {
+      expect(
+        isUnsupportedNameOnlyMatch(
+          match({
+            legalName,
+            matchMethod: 'exact_squash',
+            companyNumber: 'OC301687',
+            companyName: 'RED LOFT LLP',
+          }),
+        ),
+      ).toBe(false);
+    },
+  );
+
   test("a register name that carries the company's own number is supported", () => {
     expect(
       isUnsupportedNameOnlyMatch(match({ registerNumber: '00000042' })),

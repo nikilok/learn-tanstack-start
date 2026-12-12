@@ -1072,3 +1072,607 @@ describe('resolveOneSponsor — an overseas company lands on its UK establishmen
     expect(calls).toEqual([calls[0], '/company/FC000789']);
   });
 });
+
+describe('resolveOneSponsor — legal designations in long form', () => {
+  const london = { townCity: 'London', county: null };
+
+  // Unmapped from April to December 2026: the search returned the plc first, and every tier rejected it.
+  test('Fortnum & Mason Plc resolves to FORTNUM & MASON PUBLIC LIMITED COMPANY', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: '00084909',
+        title: 'FORTNUM & MASON PUBLIC LIMITED COMPANY',
+        company_status: 'active',
+      },
+      {
+        company_number: '00860697',
+        title: 'FORTNUM & MASON (EXPORT) LIMITED',
+        company_status: 'active',
+      },
+      {
+        company_number: '00914771',
+        title: 'FORTNUM AND MASON (LONDON) LIMITED',
+        company_status: 'active',
+      },
+    ];
+    const { fetchApi, calls } = makeFetch([
+      ['/search/companies', { items }],
+      [
+        '/company/00084909',
+        {
+          company_number: '00084909',
+          company_name: 'FORTNUM & MASON PUBLIC LIMITED COMPANY',
+          company_status: 'active',
+          type: 'plc',
+          registered_office_address: {
+            address_line_1: '181 Piccadilly',
+            address_line_2: 'London',
+            postal_code: 'W1A 1ER',
+          },
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Fortnum & Mason Plc',
+      london,
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00084909',
+      matchMethod: 'exact',
+      matchScore: 1,
+    });
+    // The search and the winner's profile: no previous name was probed.
+    expect(calls).toHaveLength(2);
+  });
+
+  // Joined to the holding company through its previous name "PRUDENTIAL LIMITED" until December 2026.
+  test('Prudential PLC resolves to the plc, ahead of another company that once had the name', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: '01993773',
+        title: 'PRUDENTIAL AFRICA HOLDINGS LIMITED',
+        company_status: 'active',
+        address: { locality: 'London' },
+      },
+      {
+        company_number: '01397169',
+        title: 'PRUDENTIAL PUBLIC LIMITED COMPANY',
+        company_status: 'active',
+        address: { locality: 'London' },
+      },
+    ];
+    const { fetchApi, calls } = makeFetch([
+      ['/search/companies', { items }],
+      [
+        '/company/01993773',
+        {
+          company_number: '01993773',
+          company_name: 'PRUDENTIAL AFRICA HOLDINGS LIMITED',
+          company_status: 'active',
+          previous_company_names: [
+            { name: 'PRUDENTIAL CORPORATION LIMITED' },
+            { name: 'PRUDENTIAL LIMITED' },
+          ],
+        },
+      ],
+      [
+        '/company/01397169',
+        {
+          company_number: '01397169',
+          company_name: 'PRUDENTIAL PUBLIC LIMITED COMPANY',
+          company_status: 'active',
+          type: 'plc',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Prudential PLC', london, fetchApi);
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '01397169',
+      matchMethod: 'exact',
+    });
+    expect(calls).not.toContain('/company/01993773');
+  });
+
+  test('Prudential PLC is left unmatched when only the holding company is returned', async () => {
+    const { fetchApi } = makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            {
+              company_number: '01993773',
+              title: 'PRUDENTIAL AFRICA HOLDINGS LIMITED',
+              company_status: 'active',
+            },
+          ],
+        },
+      ],
+      [
+        '/company/01993773',
+        {
+          company_number: '01993773',
+          company_name: 'PRUDENTIAL AFRICA HOLDINGS LIMITED',
+          company_status: 'active',
+          previous_company_names: [
+            { name: 'PRUDENTIAL CORPORATION LIMITED' },
+            { name: 'PRUDENTIAL LIMITED' },
+          ],
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Prudential PLC', london, fetchApi);
+
+    expect(result.verdict).toBe('no_match');
+  });
+
+  // The CIC renamed itself and a company took the name: the sponsor is still the CIC.
+  test('Interneuron CIC stays with the CIC that held the name, not the company that holds it now', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: '12285610',
+        title: 'INTERNEURON LIMITED',
+        company_status: 'active',
+        address: { locality: 'Leeds' },
+      },
+      {
+        company_number: '10959994',
+        title: 'HEALTHCARE SOFTWARE SUPPORT CIC',
+        company_status: 'active',
+        address: { locality: 'Leeds' },
+      },
+    ];
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items }],
+      [
+        '/company/12285610',
+        {
+          company_number: '12285610',
+          company_name: 'INTERNEURON LIMITED',
+          company_status: 'active',
+          previous_company_names: [
+            { name: 'INTERNEURON HOLDINGS LTD' },
+            { name: 'IAMRECOGNISED LTD' },
+          ],
+        },
+      ],
+      [
+        '/company/10959994',
+        {
+          company_number: '10959994',
+          company_name: 'HEALTHCARE SOFTWARE SUPPORT CIC',
+          company_status: 'active',
+          previous_company_names: [{ name: 'INTERNEURON CIC' }],
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Interneuron CIC',
+      { townCity: 'Cambridge', county: 'Cambridgeshire' },
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '10959994',
+      matchMethod: 'previous_name',
+    });
+  });
+
+  const redLoft: SearchItem[] = [
+    {
+      company_number: '06509705',
+      title: 'RED LOFT LIMITED',
+      company_status: 'active',
+      address: { locality: 'London' },
+    },
+    {
+      company_number: 'OC301687',
+      title: 'RED LOFT LIMITED LIABILITY PARTNERSHIP',
+      company_status: 'active',
+      address: { locality: 'London' },
+    },
+  ];
+  const redLoftRoutes: [string, unknown][] = [
+    ['/search/companies', { items: redLoft }],
+    [
+      '/company/06509705',
+      {
+        company_number: '06509705',
+        company_name: 'RED LOFT LIMITED',
+        company_status: 'active',
+        type: 'ltd',
+      },
+    ],
+    [
+      '/company/OC301687',
+      {
+        company_number: 'OC301687',
+        company_name: 'RED LOFT LIMITED LIABILITY PARTNERSHIP',
+        company_status: 'active',
+        type: 'llp',
+      },
+    ],
+  ];
+
+  // Both active, both in London: joined to the company until December 2026.
+  test('Red Loft LLP resolves to the partnership, not the company of the same name', async () => {
+    const { fetchApi } = makeFetch(redLoftRoutes);
+
+    const result = await resolveOneSponsor('Red Loft LLP', london, fetchApi);
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: 'OC301687',
+      matchMethod: 'exact',
+    });
+  });
+
+  // "OTHER PLC" is made up. Both once held the name as a PLC; the sponsor's is the one re-registered as Limited, in its own town.
+  test('Galliford Try Plc keeps to the re-registered company in its town over a PLC that also held the name', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: '09999999',
+        title: 'OTHER PLC',
+        company_status: 'active',
+        address: { locality: 'York' },
+      },
+      {
+        company_number: '00836539',
+        title: 'GALLIFORD TRY LIMITED',
+        company_status: 'active',
+        address: { locality: 'Uxbridge' },
+      },
+    ];
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items }],
+      [
+        '/company/09999999',
+        {
+          company_number: '09999999',
+          company_name: 'OTHER PLC',
+          company_status: 'active',
+          registered_office_address: { locality: 'York' },
+          previous_company_names: [{ name: 'GALLIFORD TRY PLC' }],
+        },
+      ],
+      [
+        '/company/00836539',
+        {
+          company_number: '00836539',
+          company_name: 'GALLIFORD TRY LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Uxbridge' },
+          previous_company_names: [
+            { name: 'GALLIFORD TRY PLC' },
+            { name: 'GALLIFORD P L C' },
+            { name: 'GALLIFORD BRINDLEY LIMITED' },
+          ],
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Galliford Try Plc',
+      { townCity: 'Uxbridge', county: 'Middlesex' },
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00836539',
+      matchMethod: 'previous_name',
+    });
+  });
+
+  // The search for "Spectra C.I.C." returns a charity registered as "SPECTRA" and, some days, not the C.I.C. itself.
+  const spectraStub = {
+    company_number: 'CE010648',
+    title: 'SPECTRA',
+  };
+
+  test('Spectra C.I.C. is left unmatched when only the bare-named charity is returned', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [spectraStub] }],
+      [
+        '/company/CE010648',
+        { company_number: 'CE010648', company_name: 'SPECTRA' },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Spectra C.I.C.', london, fetchApi);
+
+    expect(result.verdict).toBe('no_match');
+  });
+
+  test('Spectra C.I.C. resolves to the C.I.C. when both are returned', async () => {
+    const { fetchApi } = makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            spectraStub,
+            {
+              company_number: '07975254',
+              title: 'SPECTRA C.I.C.',
+              company_status: 'active',
+            },
+          ],
+        },
+      ],
+      [
+        '/company/07975254',
+        {
+          company_number: '07975254',
+          company_name: 'SPECTRA C.I.C.',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor('Spectra C.I.C.', london, fetchApi);
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '07975254',
+      matchMethod: 'exact',
+    });
+  });
+
+  // The search does not always return the partnership: the same-named company is then a namesake, not the sponsor.
+  test('Irwin Mitchell LLP is left for review when only the Limited of the name is returned', async () => {
+    const { fetchApi } = makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            {
+              company_number: '06789204',
+              title: 'IRWIN MITCHELL LIMITED',
+              company_status: 'active',
+              address: { locality: 'Sheffield' },
+            },
+          ],
+        },
+      ],
+      [
+        '/company/06789204',
+        {
+          company_number: '06789204',
+          company_name: 'IRWIN MITCHELL LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Sheffield' },
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Irwin Mitchell LLP',
+      { townCity: 'Sheffield', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+  });
+
+  // Made-up entry: the register gives the company's own number, which says which body it is whatever the name states.
+  test('a register name that carries the company’s number is not refused over its designation', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [] }],
+      [
+        '/company/06789204',
+        {
+          company_number: '06789204',
+          company_name: 'IRWIN MITCHELL LIMITED',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Irwin Mitchell LLP (Co Reg: 06789204)',
+      noLocation,
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '06789204',
+      matchMethod: 'exact',
+    });
+  });
+
+  /** Two made-up companies of one name and one town: a Limited numbered 00000042 and a PLC. */
+  const northgates = () =>
+    makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            {
+              company_number: '00000042',
+              title: 'NORTHGATE LIMITED',
+              company_status: 'active',
+              address: { locality: 'Leeds' },
+            },
+            {
+              company_number: '00000099',
+              title: 'NORTHGATE PLC',
+              company_status: 'active',
+              address: { locality: 'Leeds' },
+            },
+          ],
+        },
+      ],
+      [
+        '/company/00000042',
+        {
+          company_number: '00000042',
+          company_name: 'NORTHGATE LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Leeds' },
+        },
+      ],
+      [
+        '/company/00000099',
+        {
+          company_number: '00000099',
+          company_name: 'NORTHGATE PLC',
+          company_status: 'active',
+          registered_office_address: { locality: 'Leeds' },
+        },
+      ],
+    ]);
+
+  // The number says the Limited, the name says the PLC: as before the kind was read, neither is joined unseen.
+  test('a register number and a designation that disagree leave both companies for review', async () => {
+    const { fetchApi } = northgates();
+
+    const result = await resolveOneSponsor(
+      'Northgate PLC (Co Reg: 00000042)',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+    if (result.verdict !== 'human_review') return;
+    expect(
+      result.contenders.map((c) => c.candidate.company_number).sort(),
+    ).toEqual(['00000042', '00000099']);
+  });
+
+  test('a register number that is neither company’s leaves the PLC to the name', async () => {
+    const { fetchApi } = northgates();
+
+    const result = await resolveOneSponsor(
+      'Northgate PLC (Co Reg: 00000077)',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00000099',
+      matchMethod: 'exact',
+    });
+  });
+
+  test('a numbered entry’s designation in full-width letters is the same designation', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [] }],
+      [
+        '/company/00000042',
+        {
+          company_number: '00000042',
+          company_name: 'NORTHGATE LIMITED',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'NORTHGATE ＬＬＰ (Co Reg: 00000042)',
+      noLocation,
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00000042',
+      matchMethod: 'exact',
+    });
+  });
+
+  // Made-up entry on a real partnership, no place given: the designation's width must not decide the outcome.
+  test.each([
+    ['Red Loft LLP', 'exact'],
+    ['Red Loft ＬＬＰ', 'exact_squash'],
+  ])(
+    '%s is joined to the partnership without a place to bear it out',
+    async (name, matchMethod) => {
+      const { fetchApi } = makeFetch([
+        [
+          '/search/companies',
+          {
+            items: [
+              {
+                company_number: 'OC301687',
+                title: 'RED LOFT LLP',
+                company_status: 'active',
+                address: { locality: 'London' },
+              },
+            ],
+          },
+        ],
+        [
+          '/company/OC301687',
+          {
+            company_number: 'OC301687',
+            company_name: 'RED LOFT LLP',
+            company_status: 'active',
+            registered_office_address: { locality: 'London' },
+          },
+        ],
+      ]);
+
+      const result = await resolveOneSponsor(name, noLocation, fetchApi);
+
+      expect(result).toMatchObject({
+        verdict: 'verified',
+        companyNumber: 'OC301687',
+        matchMethod,
+      });
+    },
+  );
+
+  // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
+  test('kind and place that disagree leave the candidates for review', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: 'OC000001',
+        title: 'SMITH AND JONES LLP',
+        company_status: 'active',
+        address: { locality: 'London' },
+      },
+      {
+        company_number: '01111111',
+        title: 'SMITH & JONES LIMITED',
+        company_status: 'active',
+        address: { locality: 'Leeds' },
+      },
+    ];
+    const { fetchApi } = makeFetch([['/search/companies', { items }]]);
+
+    const result = await resolveOneSponsor(
+      'Smith & Jones LLP',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+    if (result.verdict !== 'human_review') return;
+    expect(
+      result.contenders.map((c) => c.candidate.company_number).sort(),
+    ).toEqual(['01111111', 'OC000001']);
+  });
+
+  test('a register name that states no kind leaves the two for review', async () => {
+    const { fetchApi } = makeFetch(redLoftRoutes);
+
+    const result = await resolveOneSponsor('Red Loft', london, fetchApi);
+
+    expect(result.verdict).toBe('human_review');
+    if (result.verdict !== 'human_review') return;
+    expect(
+      result.contenders.map((c) => c.candidate.company_number).sort(),
+    ).toEqual(['06509705', 'OC301687']);
+  });
+});

@@ -9,7 +9,7 @@ import {
   type WebsiteEvidence,
   type WebsiteStatus,
 } from './decide';
-import { normaliseWebsiteUrl, siteOf } from './normalise-url';
+import { normaliseWebsiteUrl, siteAt } from './normalise-url';
 import { isAggregatorHost } from './page-signals';
 
 /** One repoint, as the owner lists it. */
@@ -62,17 +62,6 @@ export function repointRow(
     status: statusForEvidence(row.evidence),
     keepLive: entry.keepLive,
   };
-}
-
-/** The site a web address is on, compared www-insensitively; null when it is not an http or https URL. */
-function siteAt(url: string): string | null {
-  try {
-    const { protocol, hostname } = new URL(url);
-    // Any scheme parses to a host; only a web page is a page of the site.
-    return /^https?:$/.test(protocol) ? siteOf(hostname) : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Whether a list item has a repoint's fields, the optional ones absent or of their type. */

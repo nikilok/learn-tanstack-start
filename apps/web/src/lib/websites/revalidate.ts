@@ -20,6 +20,7 @@ import {
   evidenceRank,
   statusForEvidence,
 } from './decide.ts';
+import { siteAt } from './normalise-url.ts';
 
 /** Why a fetch did not produce a page. Mirrors web-fetch's FetchFailure. */
 export type RevalidateFailure =
@@ -95,6 +96,12 @@ export type RevalidateInput = {
   confirmation?: NameAndPlaceCheck;
   /** The page that re-check read it on, when it holds. */
   confirmationAt?: string | null;
+  /** The owner chose the row's address by hand. */
+  pinned?: boolean;
+  /** The page the row's proof was read on, as stored. */
+  proofPage?: string | null;
+  /** The row's proof page answered this pass, asked because the homepage would not serve our crawler (proofPageToAsk). */
+  proofPageAnswered?: boolean;
 };
 
 /** What re-reading a `name_and_place` row's proof found. */
@@ -167,6 +174,11 @@ export const TERMINAL_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set([
  * unverifiable URL correctly stops rendering, and eventually is written off.
  * The distinction survives in the note and in the sweep's own counters, so an
  * operator can tell bot management from a dead domain.
+ *
+ * One exception keeps that meaning: an address the owner pinned whose site
+ * still serves our crawler the row's proof page (proofPageToAsk). A page of
+ * the site was fetched and answered, and a pass that cannot read it fails as
+ * any other does.
  */
 const ANSWERED_BUT_UNREAD = new Set<RevalidateFailure>([
   'blocked_by_robots',
@@ -179,6 +191,56 @@ function hostAnswered(reason: RevalidateFailure, status?: number): boolean {
   return (
     ANSWERED_BUT_UNREAD.has(reason) || (reason === 'http_error' && !!status)
   );
+}
+
+/** Statuses by which a site that stands declines a crawler the page. */
+const DECLINED_STATUSES: ReadonlySet<number> = new Set([403, 429]);
+
+/** Whether a failed read is the site declining our crawler the page: a refusal, or a redirect that names nowhere to go. */
+function declinedOurCrawler(
+  reason: RevalidateFailure,
+  status?: number,
+): boolean {
+  if (reason !== 'http_error' || status === undefined) return false;
+  return DECLINED_STATUSES.has(status) || (status >= 300 && status < 400);
+}
+
+/** A page's address without its query, fragment or trailing slash; null when it will not parse. */
+function pageOf(url: string): string | null {
+  try {
+    const { origin, pathname } = new URL(url);
+    return `${origin}${pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The fields of a row the proof-page rule reads. */
+export type OwnerSite = {
+  url: string;
+  evidence: WebsiteEvidence;
+  /** The owner chose the address by hand. */
+  pinned: boolean;
+  /** The page the row's proof was read on. */
+  evidenceUrl: string | null;
+};
+
+/**
+ * The page to ask when an owner's site declines our crawler its homepage: the
+ * row's proof page, another page of the same site. Only for an address the
+ * owner pinned, at a tier no heuristic unpublishes; null when there is no such
+ * page to ask.
+ */
+export function proofPageToAsk(
+  row: OwnerSite,
+  failure: { reason: RevalidateFailure; status?: number },
+): string | null {
+  if (!row.pinned || !TERMINAL_EVIDENCE.has(row.evidence)) return null;
+  if (!declinedOurCrawler(failure.reason, failure.status)) return null;
+  const { evidenceUrl } = row;
+  if (!evidenceUrl || pageOf(evidenceUrl) === pageOf(row.url)) return null;
+  const site = siteAt(row.url);
+  return site !== null && siteAt(evidenceUrl) === site ? evidenceUrl : null;
 }
 
 /** Whether the page of a row whose site was chosen with no proof shows nothing to link to: a holding page, or another host's page. */
@@ -266,12 +328,43 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     const status = input.outcome.status;
     const answered = hostAnswered(reason, status);
 
-    // ONE failure path, no exemptions. Whether the host refused us or never
-    // answered at all, the stored URL was not read, so the row cannot render
-    // and must move toward being written off. `unreachable` rather than
-    // `input.status`: checked_at is the cursor and is stamped on every pass
-    // including this one, so leaving a failed row as `verified` would satisfy
-    // the render gate and publish a link we could not reach.
+    // An owner's site that declines our crawler its homepage and still serves
+    // it the row's proof page is live: a page of the site was fetched and
+    // answered, which is what a stamped check means. The pass that cannot
+    // read the proof page either takes the failure path below.
+    const keptOnProofPage =
+      input.proofPageAnswered === true &&
+      proofPageToAsk(
+        {
+          url: input.storedUrl,
+          evidence: input.evidence,
+          pinned: input.pinned === true,
+          evidenceUrl: input.proofPage ?? null,
+        },
+        { reason, status },
+      ) !== null;
+    if (keptOnProofPage) {
+      const kept = statusForEvidence(input.evidence);
+      return {
+        ...base,
+        url: input.storedUrl,
+        status: kept,
+        evidence: input.evidence,
+        confidence: evidenceConfidence(input.evidence).toFixed(3),
+        failureCount: 0,
+        verified: kept === 'verified',
+        live: true,
+        hostAnswered: true,
+        note: `live on its proof page; the homepage would not serve our crawler (${reason} ${status})`,
+      };
+    }
+
+    // ONE failure path, with the one exception above. Whether the host refused
+    // us or never answered at all, the stored URL was not read, so the row
+    // cannot render and must move toward being written off. `unreachable`
+    // rather than `input.status`: checked_at is the cursor and is stamped on
+    // every pass including this one, so leaving a failed row as `verified`
+    // would satisfy the render gate and publish a link we could not reach.
     const failureCount = input.failureCount + 1;
     const dead = failureCount >= DEAD_AFTER_FAILURES;
     const detail = `${reason}${status ? ` ${status}` : ''}${answered ? ', host answered but the page was not read' : ''}`;

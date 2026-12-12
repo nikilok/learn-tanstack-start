@@ -18,6 +18,7 @@ const row = (over: Partial<SweepRow> = {}): SweepRow => ({
   sponsorNames: [],
   registerTowns: [],
   locality: null,
+  pinned: false,
   ...over,
 });
 
@@ -2097,5 +2098,191 @@ describe('sweepWebsites — reviewed rows', () => {
       status: 'unreachable',
       evidence: 'reviewed',
     });
+  });
+});
+
+describe('an owner’s pinned site whose homepage declines our crawler', () => {
+  // Fortnum & Mason, December 2026: the homepage answers our crawler 301 with nowhere to go, and the terms page answers.
+  const home = 'https://www.fortnumandmason.com';
+  const terms = 'https://www.fortnumandmason.com/terms-and-conditions';
+  const owners = (over: Partial<SweepRow> = {}): SweepRow =>
+    row({
+      companyNumber: '00084909',
+      url: home,
+      evidence: 'manual',
+      confidence: '1.000',
+      everChecked: true,
+      evidenceUrl: terms,
+      pinned: true,
+      ...over,
+    });
+  const declined = (url: string, status = 301): FetchedPage => ({
+    ok: false,
+    reason: 'http_error',
+    status,
+    attemptedUrl: url,
+  });
+  const page = '<html><body><h1>Terms and Conditions</h1></body></html>';
+
+  test('stays published while its proof page answers', async () => {
+    const h = harness({
+      rows: [owners()],
+      fetchSite: async (url) => declined(url),
+      fetchPage: async (url) => {
+        h.fetchedPaths.push(url);
+        return live(url, page);
+      },
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.fetchedPaths).toEqual([terms]);
+    expect(h.applied[0].result).toMatchObject({
+      url: home,
+      status: 'verified',
+      evidence: 'manual',
+      failureCount: 0,
+      live: true,
+    });
+    expect(summary).toMatchObject({ keptOnProofPage: 1, live: 1, dead: 0 });
+  });
+
+  test('a row written off comes back the same way', async () => {
+    const h = harness({
+      rows: [owners({ status: 'dead', failureCount: 9, everChecked: false })],
+      fetchSite: async (url) => declined(url),
+      fetchPage: async (url) => live(url, page),
+    });
+    await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+    });
+  });
+
+  test('fails as any row does when the proof page will not answer either', async () => {
+    const h = harness({
+      rows: [owners()],
+      fetchSite: async (url) => declined(url, 403),
+      fetchPage: async (url) => declined(url, 403),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'unreachable',
+      failureCount: 1,
+      live: false,
+    });
+    expect(summary).toMatchObject({ keptOnProofPage: 0, live: 0 });
+  });
+
+  test('a proof page that forwards to another site is not the site answering', async () => {
+    const h = harness({
+      rows: [owners()],
+      fetchSite: async (url) => declined(url),
+      fetchPage: async (url) => ({
+        ok: true,
+        url: 'https://domains-for-sale.example/fortnumandmason.com',
+        html: page,
+        attemptedUrl: url,
+      }),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(summary.keptOnProofPage).toBe(0);
+  });
+
+  test('a challenge served in place of the proof page is not an answer', async () => {
+    const h = harness({
+      rows: [owners()],
+      fetchSite: async (url) => declined(url, 403),
+      fetchPage: async (url) =>
+        live(
+          url,
+          '<html><body>Just a moment... Checking your browser</body></html>',
+        ),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(summary.keptOnProofPage).toBe(0);
+  });
+
+  test.each([
+    ['an address the owner did not pin', owners({ pinned: false })],
+    [
+      'a tier whose proof the sweep reads on the homepage',
+      owners({ evidence: 'postcode_on_page', confidence: '0.850' }),
+    ],
+    ['a row with no proof page', owners({ evidenceUrl: null })],
+    [
+      'a proof page that is the homepage itself',
+      owners({ evidenceUrl: `${home}/` }),
+    ],
+    [
+      'a proof page on another site',
+      owners({ evidenceUrl: 'https://www.fortnumandmason.co.uk/terms' }),
+    ],
+  ])('asks nothing more of %s', async (_label, pinnedRow) => {
+    const h = harness({
+      rows: [pinnedRow],
+      fetchSite: async (url) => declined(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.fetchedPaths).toEqual([]);
+    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(summary.keptOnProofPage).toBe(0);
+  });
+
+  test.each([
+    ['a homepage that is gone', declined(home, 404)],
+    ['a server error', declined(home, 500)],
+    [
+      'a domain that does not resolve',
+      {
+        ok: false,
+        reason: 'dns_or_refused',
+        attemptedUrl: home,
+      } as FetchedPage,
+    ],
+    [
+      'a robots ban',
+      {
+        ok: false,
+        reason: 'blocked_by_robots',
+        attemptedUrl: home,
+      } as FetchedPage,
+    ],
+  ])('asks nothing more after %s', async (_label, failure) => {
+    const h = harness({
+      rows: [owners()],
+      fetchSite: async () => failure,
+    });
+    await sweepWebsites(config(), h.deps);
+    expect(h.fetchedPaths).toEqual([]);
+    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+  });
+
+  test('a row kept this way does not count toward the stop for broken egress', async () => {
+    const dead = Array.from({ length: SYSTEMIC_FAILURE_STREAK - 1 }, (_, i) =>
+      row({
+        companyNumber: `0000000${i}`.slice(-8),
+        url: `https://dead${i}.example.co.uk`,
+      }),
+    );
+    const h = harness({
+      rows: [
+        ...dead,
+        owners(),
+        row({
+          companyNumber: '09999999',
+          url: 'https://dead-last.example.co.uk',
+        }),
+      ],
+      fetchSite: async (url) =>
+        url === home
+          ? declined(url)
+          : { ok: false, reason: 'dns_or_refused', attemptedUrl: url },
+      fetchPage: async (url) => live(url, page),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 50 }), h.deps);
+    expect(summary.systemicAbort).toBe(false);
+    expect(summary.keptOnProofPage).toBe(1);
   });
 });

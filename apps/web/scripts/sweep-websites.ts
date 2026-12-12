@@ -185,6 +185,7 @@ console.log(`  confirmation_render : ${summary.confirmationRendered}`);
 console.log(`  updated             : ${summary.updated}`);
 console.log(`  lock_missed         : ${summary.lockMissed}`);
 console.log(`  left_unread         : ${summary.leftUnread}`);
+console.log(`  kept_on_proof_page  : ${summary.keptOnProofPage}`);
 console.log(`  addresses_paused    : ${gate.paused()}`);
 console.log(`  errored             : ${summary.errored}`);
 console.log(`  systemic_abort      : ${summary.systemicAbort}`);

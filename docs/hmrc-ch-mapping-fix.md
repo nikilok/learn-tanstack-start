@@ -1740,12 +1740,13 @@ The kind a designation names is kept as evidence (`nameSameKind`):
 - A previous name counts only when it is of the register's kind too, which is
   how a re-registered company is still found: `Galliford Try Plc` is
   `GALLIFORD TRY LIMITED`, once `GALLIFORD TRY PLC`.
-- Tiers C and D do not read the kind: they are inexact already. A register
-  that writes `Limited` for a PLC still reaches its company, on the weakest
-  tiers (`volution Group Limited`, `VOLUTION GROUP PLC`).
-- An inexact-tier winner whose name states another kind than the register's
-  goes to review: when the search does not return the partnership, the
-  company of the same name is a namesake until someone has looked.
+- Tiers C and D do not read the kind: they are inexact already, and a
+  register that writes `Limited` for a PLC is still found on them
+  (`volution Group Limited`, `VOLUTION GROUP PLC`).
+- A winner found that way whose name states another kind than the register's
+  goes to review and is not joined (`isInexactOtherKind`): by name alone a
+  mis-stated kind cannot be told from a namesake the search returned in the
+  right body's place. A join already made stays.
 - The company whose number the register's own entry gives is compared without
   the register's designation: the number says which body it is.
 - Among the best-scored candidates of the accepted tier, one of the kind the
@@ -1764,14 +1765,14 @@ The bulk matcher's index follows: a company whose own name shares a sponsor's
 key and states another kind no longer hides its previous names from that
 sponsor (`backlog-index.ts`).
 
-Measured on 2026-12-12 against the 113,840 mapped sponsors with a stored
-profile, each against its own company: 113,631 reach the same tier as before
-and 80 a stronger one. 129 reach a weaker one or none: 64 go from `exact` to a
-previous name of the register's kind (re-registered companies), 41 to token
-similarity and 23 to none, nearly all a sponsor named as one kind of body and
-joined to a company of the same name and another kind; one is a designation
-typed with commas. A weaker result undoes no join: the sweeps are
-upgrade-only.
+Measured on 2026-12-12, after the hand corrections named below, against the
+113,838 mapped sponsors with a stored profile, each against its own company:
+113,650 reach the same tier as before and 83 a stronger one. 105 reach a
+weaker one or none: 64 go from `exact` to a previous name of the register's
+kind (re-registered companies), 25 to token similarity and 15 to none, nearly
+all a sponsor named as one kind of body and joined to a company of the same
+name and another kind; one is a designation typed with commas. A weaker
+result undoes no join: the sweeps are upgrade-only.
 
 A dry run the same day put the resolver, on live Companies House reads, to
 the 316 sponsors the change can touch, and `decide` to each result:

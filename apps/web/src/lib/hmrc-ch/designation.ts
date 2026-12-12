@@ -103,9 +103,11 @@ const KIND_ENDS: readonly { kind: DesignationKind; end: RegExp }[] =
 
 /** The kind of body a name's designation names; null when it ends with none that names are compared without. */
 export function designationKind(name: string): DesignationKind | null {
+  // Folded as the squash key folds it, so letters that key reads are read here too.
+  const folded = name.normalize('NFKD');
   let found: { kind: DesignationKind; at: number } | null = null;
   for (const { kind, end } of KIND_ENDS) {
-    const at = name.search(end);
+    const at = folded.search(end);
     // The form starting earliest is the whole designation: "Limited Liability Partnership", not its last word.
     if (at !== -1 && (found === null || at < found.at)) found = { kind, at };
   }

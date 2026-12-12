@@ -27,7 +27,7 @@
  *      candidates with corroborating locality only, no inactive fallback
  *   9. When multiple candidates pass at the same tier: one of the kind of body
  *      the register's name states first (designation.ts), then the locality
- *      tiebreak
+ *      tiebreak; kind and place that disagree decide nothing (pickCandidate)
  *  10. A name-only winner with nothing of the sponsor's place behind it goes
  *      to human_review (see name-only-guard.ts)
  *  11. A winner the register types as an overseas company lands on its one
@@ -50,9 +50,8 @@ import {
   matchTierC,
   matchTierD,
   normaliseSearchQuery,
-  ofRegisterKind,
   parseHmrcName,
-  pickByLocality,
+  pickCandidate,
   type ScoredCandidate,
 } from './pipeline';
 import {
@@ -453,10 +452,9 @@ async function resolveFrom(
     return { verdict: 'no_match', queryUsed: searchQuery, topResults };
   }
 
-  // Among equal names, a candidate of the register's own kind comes first.
-  const contenders = ofRegisterKind(legal, acceptedTier);
-  const picked = pickByLocality(
-    contenders,
+  const picked = pickCandidate(
+    legal,
+    acceptedTier,
     hmrcLocation.townCity ?? null,
     hmrcLocation.county ?? null,
   );
@@ -465,7 +463,7 @@ async function resolveFrom(
     return {
       verdict: 'human_review',
       queryUsed: searchQuery,
-      contenders: contenders.slice(0, 5),
+      contenders: acceptedTier.slice(0, 5),
       topResults,
     };
   }

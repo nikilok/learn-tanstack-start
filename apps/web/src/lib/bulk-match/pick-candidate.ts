@@ -1,16 +1,12 @@
 /**
  * Per-organisation candidate selection for the bulk snapshot matcher.
  * Mirrors the online resolver's preferences: strongest tier first, active
- * companies over inactive within a tier, then a candidate of the register's
- * own kind of body, then the shared pickByLocality tiebreak. Ambiguity fails
- * closed ('tied' → no commit).
+ * companies over inactive within a tier, then the shared pickCandidate (a
+ * candidate of the register's own kind of body, then the locality tiebreak).
+ * Ambiguity fails closed ('tied' → no commit).
  */
 
-import {
-  ofRegisterKind,
-  pickByLocality,
-  type ScoredCandidate,
-} from '../hmrc-ch/pipeline.ts';
+import { pickCandidate, type ScoredCandidate } from '../hmrc-ch/pipeline.ts';
 import type { OfflineHit, OfflineTier } from './backlog-index.ts';
 import { isSnapshotActive, toCHCandidate } from './snapshot-row.ts';
 
@@ -57,11 +53,7 @@ export function pickForOrg(
     score: h.score,
   }));
   // Every hit is one organisation's, so any of them carries its legal name.
-  const picked = pickByLocality(
-    ofRegisterKind(hits[0].entry.legal, scored),
-    townCity,
-    county,
-  );
+  const picked = pickCandidate(hits[0].entry.legal, scored, townCity, county);
   if (picked === 'tied') return { kind: 'tied' };
 
   const winner = unique.find(

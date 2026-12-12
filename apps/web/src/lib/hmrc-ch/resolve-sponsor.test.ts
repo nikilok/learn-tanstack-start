@@ -1316,6 +1316,94 @@ describe('resolveOneSponsor — legal designations in long form', () => {
     });
   });
 
+  // "OTHER PLC" is made up. Both once held the name as a PLC; the sponsor's is the one re-registered as Limited, in its own town.
+  test('Galliford Try Plc keeps to the re-registered company in its town over a PLC that also held the name', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: '09999999',
+        title: 'OTHER PLC',
+        company_status: 'active',
+        address: { locality: 'York' },
+      },
+      {
+        company_number: '00836539',
+        title: 'GALLIFORD TRY LIMITED',
+        company_status: 'active',
+        address: { locality: 'Uxbridge' },
+      },
+    ];
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items }],
+      [
+        '/company/09999999',
+        {
+          company_number: '09999999',
+          company_name: 'OTHER PLC',
+          company_status: 'active',
+          registered_office_address: { locality: 'York' },
+          previous_company_names: [{ name: 'GALLIFORD TRY PLC' }],
+        },
+      ],
+      [
+        '/company/00836539',
+        {
+          company_number: '00836539',
+          company_name: 'GALLIFORD TRY LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Uxbridge' },
+          previous_company_names: [
+            { name: 'GALLIFORD TRY PLC' },
+            { name: 'GALLIFORD P L C' },
+            { name: 'GALLIFORD BRINDLEY LIMITED' },
+          ],
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Galliford Try Plc',
+      { townCity: 'Uxbridge', county: 'Middlesex' },
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '00836539',
+      matchMethod: 'previous_name',
+    });
+  });
+
+  // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
+  test('kind and place that disagree leave the candidates for review', async () => {
+    const items: SearchItem[] = [
+      {
+        company_number: 'OC000001',
+        title: 'SMITH AND JONES LLP',
+        company_status: 'active',
+        address: { locality: 'London' },
+      },
+      {
+        company_number: '01111111',
+        title: 'SMITH & JONES LIMITED',
+        company_status: 'active',
+        address: { locality: 'Leeds' },
+      },
+    ];
+    const { fetchApi } = makeFetch([['/search/companies', { items }]]);
+
+    const result = await resolveOneSponsor(
+      'Smith & Jones LLP',
+      { townCity: 'Leeds', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+    if (result.verdict !== 'human_review') return;
+    expect(
+      result.contenders.map((c) => c.candidate.company_number).sort(),
+    ).toEqual(['01111111', 'OC000001']);
+  });
+
   test('a register name that states no kind leaves the two for review', async () => {
     const { fetchApi } = makeFetch(redLoftRoutes);
 

@@ -1740,8 +1740,16 @@ The kind a designation names is kept as evidence (`nameSameKind`):
   that writes `Limited` for a PLC still reaches its company, on the weakest
   tiers (`volution Group Limited`, `VOLUTION GROUP PLC`).
 - Among the best-scored candidates of the accepted tier, one of the kind the
-  register's name states comes first (`ofRegisterKind`), ahead of the locality
-  tiebreak. The active-status preference still comes before both.
+  register's name states comes first, ahead of the locality tiebreak
+  (`pickCandidate`). The active-status preference still comes before both.
+- The kind never overrules the place. Where it would pass over a candidate
+  the sponsor's town or county bears out better than any it keeps, the two
+  disagree and the row goes to review.
+- Previous-name matches are not narrowed by kind at all: each earned its score
+  on a name the company no longer has, which Tier B has read already, and a
+  re-registered company's present name states another kind.
+- The kind is read off the name folded as the squash key folds it, so a
+  designation in full-width letters states its kind too.
 
 The bulk matcher's index follows: a company whose own name shares a sponsor's
 key and states another kind no longer hides its previous names from that
@@ -1757,7 +1765,7 @@ typed with commas. A weaker result undoes no join: the sweeps are
 upgrade-only.
 
 A dry run the same day put the resolver, on live Companies House reads, to
-the 317 sponsors the change can touch, and `decide` to each result:
+the 316 sponsors the change can touch, and `decide` to each result:
 
 - Of 93 unmapped sponsors whose key now equals a stored company's, 82 are
   joined. 8 are held by the place guard or a tie, and 3 stay unmatched.
@@ -1769,7 +1777,7 @@ the 317 sponsors the change can touch, and `decide` to each result:
   proposal is `exact` too, and the inline scorer, which does not read the
   designation, keeps the join or cannot decide. Those are corrected by hand
   (`scripts/correct-mappings.ts`).
-- 185 keep their company, 75 of them with a stronger method recorded.
+- 184 keep their company, 75 of them with a stronger method recorded.
 
 ---
 

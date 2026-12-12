@@ -429,9 +429,12 @@ export function matchTierC(candidate: string, ch: CHCandidate): number | null {
 
 /**
  * Narrows the best-scored candidates to those whose designation names the
- * kind of body the register's name states: "Red Loft LLP" is the partnership,
- * not the company of the same name. Returns the candidates as given when the
+ * kind of body the register's name states: "Spectra C.I.C." is the CIC, not
+ * the charity of the same name. Returns the candidates as given when the
  * register's name states no kind, or no best-scored candidate is of it.
+ * Previous-name matches are never narrowed: each earned its score on a name
+ * the company no longer has, whose kind Tier B has read already, and a
+ * re-registered company's present name states another.
  */
 export function ofRegisterKind(
   legal: string,
@@ -440,12 +443,28 @@ export function ofRegisterKind(
   const kind = designationKind(legal);
   if (kind === null || candidates.length < 2) return candidates;
   const bestScore = Math.max(...candidates.map((c) => c.score));
-  const ofKind = candidates.filter(
-    (c) =>
-      c.score === bestScore &&
-      designationKind(c.candidate.company_name) === kind,
+  const best = candidates.filter((c) => c.score === bestScore);
+  if (best.some((c) => c.tier === 'B')) return candidates;
+  const ofKind = best.filter(
+    (c) => designationKind(c.candidate.company_name) === kind,
   );
   return ofKind.length > 0 ? ofKind : candidates;
+}
+
+/** How far a candidate's registered locality bears the sponsor's place out: +2 for the town or city, +1 for the county. */
+function localityScore(
+  candidate: CHCandidate,
+  hmrcTown: string | null,
+  hmrcCounty: string | null,
+): number {
+  const hmrcTownU = hmrcTown?.toUpperCase() ?? '';
+  const hmrcCountyU = hmrcCounty?.toUpperCase() ?? '';
+  const locU = (candidate.locality ?? '').toUpperCase();
+  const regU = (candidate.region ?? '').toUpperCase();
+  let score = 0;
+  if (hmrcTownU && (locU === hmrcTownU || regU === hmrcTownU)) score += 2;
+  if (hmrcCountyU && (locU === hmrcCountyU || regU === hmrcCountyU)) score += 1;
+  return score;
 }
 
 /**
@@ -467,20 +486,41 @@ export function pickByLocality(
 
   if (!hmrcTown && !hmrcCounty) return 'tied';
 
-  const hmrcTownU = hmrcTown?.toUpperCase() ?? '';
-  const hmrcCountyU = hmrcCounty?.toUpperCase() ?? '';
-
-  const scored = topScored.map((c) => {
-    const locU = (c.candidate.locality ?? '').toUpperCase();
-    const regU = (c.candidate.region ?? '').toUpperCase();
-    let s = 0;
-    if (hmrcTownU && (locU === hmrcTownU || regU === hmrcTownU)) s += 2;
-    if (hmrcCountyU && (locU === hmrcCountyU || regU === hmrcCountyU)) s += 1;
-    return { ...c, localityScore: s };
-  });
+  const scored = topScored.map((c) => ({
+    ...c,
+    localityScore: localityScore(c.candidate, hmrcTown, hmrcCounty),
+  }));
 
   const max = Math.max(...scored.map((s) => s.localityScore));
   if (max === 0) return 'tied';
   const winners = scored.filter((s) => s.localityScore === max);
   return winners.length === 1 ? winners[0] : 'tied';
+}
+
+/**
+ * Picks one of a tier's candidates: the best score, then among equals one of
+ * the kind of body the register's name states (ofRegisterKind), then the
+ * locality tiebreak. The kind never overrules the place: where it would pass
+ * over a candidate the sponsor's town or county bears out better than any it
+ * keeps, the two disagree and the pick is 'tied'.
+ */
+export function pickCandidate(
+  legal: string,
+  candidates: ScoredCandidate[],
+  hmrcTown: string | null,
+  hmrcCounty: string | null,
+): ScoredCandidate | 'tied' {
+  const ofKind = ofRegisterKind(legal, candidates);
+  const bestScore = Math.max(...candidates.map((c) => c.score));
+  const passedOver = candidates.filter(
+    (c) => c.score === bestScore && !ofKind.includes(c),
+  );
+  /** The best any of a group does by the sponsor's place. */
+  const placed = (group: ScoredCandidate[]) =>
+    Math.max(
+      0,
+      ...group.map((c) => localityScore(c.candidate, hmrcTown, hmrcCounty)),
+    );
+  if (placed(passedOver) > placed(ofKind)) return 'tied';
+  return pickByLocality(ofKind, hmrcTown, hmrcCounty);
 }

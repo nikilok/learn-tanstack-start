@@ -293,6 +293,46 @@ describe('legal designations in long form', () => {
     expect(hits.map((h) => h.tier)).toEqual(['B']);
   });
 
+  // "OTHER PLC" is made up: a previous-name tie is the place's to settle, not the present names'.
+  test('Galliford Try Plc picks the re-registered company in its town over a PLC that also held the name', () => {
+    const org = entry('Galliford Try Plc', {
+      townCity: 'Uxbridge',
+      county: 'Middlesex',
+    });
+    const previousNames = ['GALLIFORD TRY PLC'];
+    const out = pickForOrg(
+      [
+        {
+          entry: org,
+          company: company({
+            companyNumber: '09999999',
+            name: 'OTHER PLC',
+            postTown: 'YORK',
+            previousNames,
+          }),
+          tier: 'B',
+          score: 0.95,
+        },
+        {
+          entry: org,
+          company: company({
+            companyNumber: '00836539',
+            name: 'GALLIFORD TRY LIMITED',
+            postTown: 'UXBRIDGE',
+            previousNames,
+          }),
+          tier: 'B',
+          score: 0.95,
+        },
+      ],
+      'Uxbridge',
+      'Middlesex',
+    );
+    expect(out.kind).toBe('picked');
+    if (out.kind !== 'picked') return;
+    expect(out.hit.company.companyNumber).toBe('00836539');
+  });
+
   // The picker's own rule, on two hits of one tier.
   test('Red Loft LLP picks the partnership over the company of the same name and town', () => {
     const org = entry('Red Loft LLP', { townCity: 'London' });

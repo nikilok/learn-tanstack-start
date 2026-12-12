@@ -42,6 +42,11 @@ describe('designationKind', () => {
     },
   );
 
+  test('letters the comparison folds are read as it reads them', () => {
+    expect(designationKind('Red Loft ＬＬＰ')).toBe('llp');
+    expect(nameSameKind('Red Loft ＬＬＰ', 'RED LOFT LIMITED')).toBe(false);
+  });
+
   test('the designation that ends the name is the one read', () => {
     expect(designationKind('EMPANDA CARE & SUPPORT LTD CIC')).toBe('cic');
     expect(designationKind('More2Childcare CIC Ltd')).toBe('limited');

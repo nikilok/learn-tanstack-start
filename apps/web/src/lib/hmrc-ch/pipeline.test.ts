@@ -12,6 +12,7 @@ import {
   normaliseSearchQuery,
   ofRegisterKind,
   parseHmrcName,
+  pickCandidate,
   type ScoredCandidate,
   TIER_A2_SCORE,
 } from './pipeline';
@@ -426,6 +427,16 @@ describe('legal designations — long and short forms are one', () => {
     ).toBe(0.9);
   });
 
+  // The squash key folds full-width letters, so the kind is read off the folded name too.
+  test('a designation in full-width letters still states its kind', () => {
+    expect(
+      matchTierASquash('Red Loft ＬＬＰ', cand('RED LOFT LIMITED')),
+    ).toBeNull();
+    expect(matchTierASquash('Red Loft ＬＬＰ', cand('RED LOFT LLP'))).toBe(
+      TIER_A2_SCORE,
+    );
+  });
+
   test('a name that states no kind matches a company of any', () => {
     expect(matchTierA('Red Loft', cand('RED LOFT LIMITED'))).toBe(1.0);
     expect(
@@ -489,45 +500,179 @@ describe('ofRegisterKind', () => {
   const scored = (
     name: string,
     companyNumber: string,
-    score = 1,
+    over: Partial<ScoredCandidate> = {},
   ): ScoredCandidate => ({
     candidate: cand(name, { company_number: companyNumber }),
     tier: 'A',
-    score,
+    score: 1,
+    ...over,
   });
   const numbers = (candidates: ScoredCandidate[]) =>
     candidates.map((c) => c.candidate.company_number);
 
-  // Both active, both in London: joined to the company until December 2026.
-  test('Red Loft LLP is the partnership, not the company of the same name', () => {
-    const kept = ofRegisterKind('Red Loft LLP', [
-      scored('RED LOFT LIMITED', '06509705'),
-      scored('RED LOFT LIMITED LIABILITY PARTNERSHIP', 'OC301687'),
+  // Both names equal the register's once the designation is off: one states its kind, one states none.
+  test('Spectra C.I.C. is the CIC, not the charity of the same name', () => {
+    const kept = ofRegisterKind('Spectra C.I.C.', [
+      scored('SPECTRA', 'CE010648'),
+      scored('SPECTRA C.I.C.', '07975254'),
     ]);
-    expect(numbers(kept)).toEqual(['OC301687']);
+    expect(numbers(kept)).toEqual(['07975254']);
+  });
+
+  // Made-up names: an inexact tier does not read the kind, so two kinds can tie there.
+  test('candidates of two kinds tied on token similarity narrow to the register’s', () => {
+    const kept = ofRegisterKind('Smith & Jones LLP', [
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
+      scored('SMITH AND JONES LLP', 'OC000001', { tier: 'C' }),
+    ]);
+    expect(numbers(kept)).toEqual(['OC000001']);
   });
 
   test('a register name that states no kind narrows nothing', () => {
     const both = [
-      scored('RED LOFT LIMITED', '06509705'),
-      scored('RED LOFT LIMITED LIABILITY PARTNERSHIP', 'OC301687'),
+      scored('SPECTRA', 'CE010648'),
+      scored('SPECTRA C.I.C.', '07975254'),
     ];
-    expect(ofRegisterKind('Red Loft', both)).toBe(both);
+    expect(ofRegisterKind('Spectra', both)).toBe(both);
   });
 
   test('with no candidate of the kind, every candidate stands', () => {
     const companies = [
-      scored('RED LOFT LIMITED', '06509705'),
-      scored('RED LOFT CIC', '00000001'),
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C' }),
+      scored('SMITH AND JONES CIC', '02222222', { tier: 'C' }),
     ];
-    expect(ofRegisterKind('Red Loft LLP', companies)).toBe(companies);
+    expect(ofRegisterKind('Smith & Jones LLP', companies)).toBe(companies);
   });
 
   test('a weaker candidate of the kind does not displace the best-scored', () => {
     const mixed = [
-      scored('RED LOFT LIMITED', '06509705', 1),
-      scored('RED LOFT PARTNERS LLP', 'OC000001', 0.9),
+      scored('SMITH & JONES LIMITED', '01111111', { tier: 'C', score: 1 }),
+      scored('SMITH JONES PARTNERS LLP', 'OC000001', { tier: 'C', score: 0.9 }),
     ];
-    expect(ofRegisterKind('Red Loft LLP', mixed)).toBe(mixed);
+    expect(ofRegisterKind('Smith & Jones LLP', mixed)).toBe(mixed);
+  });
+
+  // "OTHER PLC" is made up. Both once held the name as a PLC; one re-registered as Limited.
+  test('previous-name matches are never narrowed by what the company is called now', () => {
+    const both = [
+      scored('GALLIFORD TRY LIMITED', '00836539', { tier: 'B', score: 0.95 }),
+      scored('OTHER PLC', '09999999', { tier: 'B', score: 0.95 }),
+    ];
+    expect(ofRegisterKind('Galliford Try Plc', both)).toBe(both);
+  });
+});
+
+describe('pickCandidate', () => {
+  const placed = (
+    name: string,
+    companyNumber: string,
+    locality: string,
+    over: Partial<ScoredCandidate> = {},
+  ): ScoredCandidate => ({
+    candidate: cand(name, { company_number: companyNumber, locality }),
+    tier: 'C',
+    score: 1,
+    ...over,
+  });
+  const company = (picked: ScoredCandidate | 'tied') =>
+    picked === 'tied' ? 'tied' : picked.candidate.company_number;
+
+  // Made-up names throughout, but for Galliford Try.
+  const partnership = (town: string) =>
+    placed('SMITH AND JONES LLP', 'OC000001', town);
+  const limited = (town: string) =>
+    placed('SMITH & JONES LIMITED', '01111111', town);
+
+  test('the kind decides where the place cannot', () => {
+    const both = [limited('London'), partnership('London')];
+    expect(
+      company(pickCandidate('Smith & Jones LLP', both, 'London', null)),
+    ).toBe('OC000001');
+    expect(
+      company(pickCandidate('Smith & Jones LLP', both, 'Hull', null)),
+    ).toBe('OC000001');
+    expect(company(pickCandidate('Smith & Jones LLP', both, null, null))).toBe(
+      'OC000001',
+    );
+  });
+
+  test('kind and place that agree pick the one candidate', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(
+      company(pickCandidate('Smith & Jones LLP', both, 'London', null)),
+    ).toBe('OC000001');
+  });
+
+  test('the kind never overrules the place: the two disagreeing decide nothing', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(pickCandidate('Smith & Jones LLP', both, 'Leeds', null)).toBe(
+      'tied',
+    );
+  });
+
+  test('a county borne out by the passed-over candidate alone disagrees too', () => {
+    const both = [
+      placed('SMITH & JONES LIMITED', '01111111', 'Otley', {
+        candidate: cand('SMITH & JONES LIMITED', {
+          company_number: '01111111',
+          locality: 'Otley',
+          region: 'West Yorkshire',
+        }),
+      }),
+      partnership('London'),
+    ];
+    expect(
+      pickCandidate('Smith & Jones LLP', both, 'Leeds', 'West Yorkshire'),
+    ).toBe('tied');
+  });
+
+  test('a town among the kept candidates outweighs a county among the passed over', () => {
+    const both = [
+      placed('SMITH & JONES LIMITED', '01111111', 'Otley', {
+        candidate: cand('SMITH & JONES LIMITED', {
+          company_number: '01111111',
+          locality: 'Otley',
+          region: 'West Yorkshire',
+        }),
+      }),
+      partnership('Leeds'),
+    ];
+    expect(
+      company(
+        pickCandidate('Smith & Jones LLP', both, 'Leeds', 'West Yorkshire'),
+      ),
+    ).toBe('OC000001');
+  });
+
+  test('a register name that states no kind is the locality tiebreak alone', () => {
+    const both = [limited('Leeds'), partnership('London')];
+    expect(company(pickCandidate('Smith & Jones', both, 'Leeds', null))).toBe(
+      '01111111',
+    );
+    expect(pickCandidate('Smith & Jones', both, 'Hull', null)).toBe('tied');
+  });
+
+  // "OTHER PLC" is made up: before the fix it took the join from the re-registered company in the sponsor's own town.
+  test('a previous-name tie goes to the company in the sponsor’s town, whatever each is called now', () => {
+    const both = [
+      placed('GALLIFORD TRY LIMITED', '00836539', 'Uxbridge', {
+        tier: 'B',
+        score: 0.95,
+      }),
+      placed('OTHER PLC', '09999999', 'York', { tier: 'B', score: 0.95 }),
+    ];
+    expect(
+      company(
+        pickCandidate('Galliford Try Plc', both, 'Uxbridge', 'Middlesex'),
+      ),
+    ).toBe('00836539');
+  });
+
+  test('one candidate is picked whatever it states', () => {
+    expect(
+      company(
+        pickCandidate('Smith & Jones LLP', [limited('Leeds')], 'Hull', null),
+      ),
+    ).toBe('01111111');
   });
 });

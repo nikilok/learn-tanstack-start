@@ -10,6 +10,13 @@
  * See docs/hmrc-ch-mapping-fix.md for the design rationale and verdict semantics.
  */
 
+import {
+  DESIGNATION_END,
+  DESIGNATION_END_LOOSE,
+  designationKind,
+  nameSameKind,
+} from './designation';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants — keep in sync with docs/hmrc-ch-mapping-fix.md
 // ─────────────────────────────────────────────────────────────────────────────
@@ -33,6 +40,7 @@ const PUBLIC_BODY_REGEX =
   /\b(NHS|National Health Service|Foundation Trust|Integrated Care Board|ICB|(?:Borough|City|County|District|Parish|Town) Council|Reserve Forces|Cadets? Association|Ministry of|Department for|Department of|Office for|Police Federation|Fire and Rescue Service)\b/i;
 
 const STOPWORDS = new Set(['the', 'and', 'of', 'for', 'at', 'in', 'on']);
+/** Tokens dropped wherever they sit in a name; the designation that ends one is read by designation.ts. */
 const CORPORATE_SUFFIXES = new Set(['limited', 'ltd', 'llp', 'plc', 'uk']);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -188,10 +196,12 @@ export function parseLegalCandidate(orgName: string): string {
 // Comparison helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-const SUFFIX_STRIP_REGEX = /\s+(LIMITED|LTD|LLP|PLC)\.?\s*$/i;
+/** The designation that ends a name, in any form names are compared without
+ *  ("Plc" and "Public Limited Company" are one designation). */
+const SUFFIX_STRIP_REGEX = DESIGNATION_END;
 /** Squash-tier suffix strip — also eats a comma/period joining the suffix
  *  ("Leaf.fm, ltd", "CAREL U.K. LTD."). */
-const SQUASH_SUFFIX_REGEX = /[\s,.]+(LIMITED|LTD|LLP|PLC)\.?,?\s*$/i;
+const SQUASH_SUFFIX_REGEX = DESIGNATION_END_LOOSE;
 const TOKEN_SPLIT_REGEX = /[\s,&\-./()]+/;
 const TRADING_AS_IN_PREV_REGEX = /(TRADING\s+AS|T\/A|D\/B\/A)/i;
 const SMART_QUOTES_REGEX = /[‘’`´]/g;
@@ -223,9 +233,10 @@ export function squashForComparison(name: string): string {
     .replace(NON_ALNUM_REGEX, '');
 }
 
-/** Lowercases, splits, drops stopwords + corporate suffixes for Jaccard comparison. */
+/** Lowercases, splits, drops the designation, stopwords + corporate suffixes for Jaccard comparison. */
 function tokenise(name: string): string[] {
   return name
+    .replace(SQUASH_SUFFIX_REGEX, '')
     .toLowerCase()
     .split(TOKEN_SPLIT_REGEX)
     .filter(
@@ -248,17 +259,23 @@ function jaccard(a: string[], b: string[]): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-/** Tier A: exact name match (after suffix strip + uppercase). */
+/** Tier A: exact name match (after suffix strip + uppercase). Two names that
+ *  state different kinds of body are two bodies: "Red Loft LLP" is not
+ *  "RED LOFT LIMITED". */
 export function matchTierA(candidate: string, ch: CHCandidate): number | null {
-  return normaliseForComparison(candidate) ===
+  if (
+    normaliseForComparison(candidate) !==
     normaliseForComparison(ch.company_name)
-    ? TIER_A_SCORE
-    : null;
+  ) {
+    return null;
+  }
+  return nameSameKind(candidate, ch.company_name) ? TIER_A_SCORE : null;
 }
 
 /** Tier A2: squash-key equality — names identical up to punctuation, spacing,
- *  accents, and suffix form. Guarded by MIN_SQUASH_LENGTH so degenerate keys
- *  (non-Latin names squash to '') can never claim equality. */
+ *  accents, and suffix form, and not stating different kinds of body. Guarded
+ *  by MIN_SQUASH_LENGTH so degenerate keys (non-Latin names squash to '') can
+ *  never claim equality. */
 export function matchTierASquash(
   candidate: string,
   ch: CHCandidate,
@@ -266,7 +283,8 @@ export function matchTierASquash(
   const a = squashForComparison(candidate);
   const b = squashForComparison(ch.company_name);
   if (a.length < MIN_SQUASH_LENGTH || b.length < MIN_SQUASH_LENGTH) return null;
-  return a === b ? TIER_A2_SCORE : null;
+  if (a !== b) return null;
+  return nameSameKind(candidate, ch.company_name) ? TIER_A2_SCORE : null;
 }
 
 /** Optimal-string-alignment edit distance (Levenshtein + adjacent
@@ -322,7 +340,8 @@ function fuzzyScore(a: string, b: string): number | null {
  * suffix-stripped, then suffix-retained (for typo'd suffixes the stripper
  * can't see). Name evidence this weak is only accepted by the resolver for
  * ACTIVE candidates whose locality corroborates (see matchesHmrcLocality) —
- * do not use it unguarded.
+ * do not use it unguarded. Like Tier C it does not read the kind of body a
+ * name states: a near-miss is inexact already.
  */
 export function matchTierD(candidate: string, ch: CHCandidate): number | null {
   const a = squashForComparison(candidate);
@@ -378,7 +397,9 @@ export function normaliseSearchQuery(name: string): string {
  * Tier B: candidate appears verbatim in `previous_company_names`, ignoring
  * entries that themselves contain TRADING AS / T/A / D/B/A. The exclusion
  * guards against the brand-name-as-previous-name trap (e.g. "A CLASS FOOD
- * TRADING AS ROOSTERS PIRI PIRI LIMITED" being indexed by CH).
+ * TRADING AS ROOSTERS PIRI PIRI LIMITED" being indexed by CH). A previous
+ * name that states another kind of body is another body's name: "Prudential
+ * PLC" is not the company once called "PRUDENTIAL LIMITED".
  */
 export function matchTierB(candidate: string, ch: CHCandidate): number | null {
   if (!ch.previous_company_names || ch.previous_company_names.length === 0)
@@ -386,7 +407,8 @@ export function matchTierB(candidate: string, ch: CHCandidate): number | null {
   const c = normaliseForComparison(candidate);
   for (const prev of ch.previous_company_names) {
     if (TRADING_AS_IN_PREV_REGEX.test(prev)) continue;
-    if (normaliseForComparison(prev) === c) return 0.95;
+    if (normaliseForComparison(prev) !== c) continue;
+    if (nameSameKind(candidate, prev)) return 0.95;
   }
   return null;
 }
@@ -403,6 +425,27 @@ export function matchTierC(candidate: string, ch: CHCandidate): number | null {
     return null;
   const score = jaccard(tA, tB);
   return score >= TIER_C_THRESHOLD ? score : null;
+}
+
+/**
+ * Narrows the best-scored candidates to those whose designation names the
+ * kind of body the register's name states: "Red Loft LLP" is the partnership,
+ * not the company of the same name. Returns the candidates as given when the
+ * register's name states no kind, or no best-scored candidate is of it.
+ */
+export function ofRegisterKind(
+  legal: string,
+  candidates: ScoredCandidate[],
+): ScoredCandidate[] {
+  const kind = designationKind(legal);
+  if (kind === null || candidates.length < 2) return candidates;
+  const bestScore = Math.max(...candidates.map((c) => c.score));
+  const ofKind = candidates.filter(
+    (c) =>
+      c.score === bestScore &&
+      designationKind(c.candidate.company_name) === kind,
+  );
+  return ofKind.length > 0 ? ofKind : candidates;
 }
 
 /**

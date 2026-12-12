@@ -592,6 +592,10 @@ raw words. Two pre-processing steps:
 | Stopwords | `the`, `and`, `of`, `for`, `at`, `in`, `on` |
 | Corporate suffixes | `limited`, `ltd`, `llp`, `plc`, `uk` |
 
+Since 2026-12 the designation that ends a name is taken off before
+tokenising, in every form (see "2026-12 legal designations" below); the
+suffix list drops these words wherever else they sit.
+
 **Why we strip these.** They appear in nearly every UK company name and add
 noise without signal. The 0.85 threshold only becomes meaningful if both
 sides have been reduced to their *discriminating* words first.
@@ -1690,6 +1694,82 @@ UK establishment"), or through `scripts/move-to-uk-establishments.ts`. The 373
 joins that script moved on 2026-11-26 were stored as `manual`;
 `scripts/restore-establishment-methods.ts` gives each its method back from
 the move's audit rows, so the sweeps check them again.
+
+## 2026-12 legal designations (every form read; a stated kind of body kept)
+
+Fortnum & Mason Plc had no company from April to December 2026. Companies
+House writes the name `FORTNUM & MASON PUBLIC LIMITED COMPANY`, and the
+comparison took only `LIMITED`, `LTD`, `LLP` and `PLC` off a name's end, so
+every tier compared `FORTNUM & MASON` with the whole long name and rejected
+the company the search had returned first. Phase 1 had unmapped the join for
+the same reason, and the no-match sweep, asking again with the same rule, only
+ever bumped the row.
+
+The comparison also threw the designation away once it had read it, so a name
+stating one kind of body matched a company of another: `Red Loft LLP` was an
+exact match for `RED LOFT LIMITED`, and `Prudential PLC` reached a holding
+company through its previous name `PRUDENTIAL LIMITED`.
+
+`designation.ts` now holds every written form of a designation once, by the
+kind of body it names. Both readers are built from it:
+
+- **The matcher** compares names without the designation that ends them, in
+  any of these forms: `LIMITED`, `LTD`, `L.T.D`, `CYFYNGEDIG`, `CYF`;
+  `PLC`, `P.L.C`, `PUBLIC LIMITED COMPANY`; `LLP`, `L.L.P`,
+  `LIMITED LIABILITY PARTNERSHIP`; `CIC`, `C.I.C`,
+  `COMMUNITY INTEREST COMPANY`. Tiers A, A2, B and D read it off the end;
+  Tier C drops it before tokenising, so the words of a long form no longer
+  count for or against a match. One designation comes off, the last:
+  `DNIPRO UK LTD LIMITED` is compared as `DNIPRO UK LTD`. The squash tier also
+  reads one that a comma, period or bracket joins to the name
+  (`Livewell Southwest (CIC)`), and never cuts initials out of longer ones
+  (`R.L.L.P.`).
+- **The place guard** asks whether a name carries a designation at all, in
+  any form, as before. `CCC`, `LP`, `LIMITED PARTNERSHIP` and `UNLIMITED` are
+  read there only: each is also an ordinary word or a club's initials, so the
+  matcher leaves them on the name.
+
+The kind a designation names is kept as evidence (`nameSameKind`):
+
+- Two names that state different kinds of body are not one name in Tiers A,
+  A2 and B. A name that states no kind matches a company of any.
+- A previous name counts only when it is of the register's kind too, which is
+  how a re-registered company is still found: `Galliford Try Plc` is
+  `GALLIFORD TRY LIMITED`, once `GALLIFORD TRY PLC`.
+- Tiers C and D do not read the kind: they are inexact already. A register
+  that writes `Limited` for a PLC still reaches its company, on the weakest
+  tiers (`volution Group Limited`, `VOLUTION GROUP PLC`).
+- Among the best-scored candidates of the accepted tier, one of the kind the
+  register's name states comes first (`ofRegisterKind`), ahead of the locality
+  tiebreak. The active-status preference still comes before both.
+
+The bulk matcher's index follows: a company whose own name shares a sponsor's
+key and states another kind no longer hides its previous names from that
+sponsor (`backlog-index.ts`).
+
+Measured on 2026-12-12 against the 113,840 mapped sponsors with a stored
+profile, each against its own company: 113,631 reach the same tier as before
+and 80 a stronger one. 129 reach a weaker one or none: 64 go from `exact` to a
+previous name of the register's kind (re-registered companies), 41 to token
+similarity and 23 to none, nearly all a sponsor named as one kind of body and
+joined to a company of the same name and another kind; one is a designation
+typed with commas. A weaker result undoes no join: the sweeps are
+upgrade-only.
+
+A dry run the same day put the resolver, on live Companies House reads, to
+the 317 sponsors the change can touch, and `decide` to each result:
+
+- Of 93 unmapped sponsors whose key now equals a stored company's, 82 are
+  joined. 8 are held by the place guard or a tie, and 3 stay unmatched.
+- 12 joins move to another company: mostly a sponsor named as a PLC or an LLP
+  leaving a `Limited` it had reached on a previous name or on token
+  similarity.
+- 27 get a proposal of another company and do not move. Most are a sponsor
+  named as an LLP and joined at `exact` to a company of the same name: the
+  proposal is `exact` too, and the inline scorer, which does not read the
+  designation, keeps the join or cannot decide. Those are corrected by hand
+  (`scripts/correct-mappings.ts`).
+- 185 keep their company, 75 of them with a stronger method recorded.
 
 ---
 

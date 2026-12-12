@@ -241,6 +241,93 @@ describe('pickForOrg', () => {
   });
 });
 
+describe('legal designations in long form', () => {
+  test('Fortnum & Mason Plc is found under FORTNUM & MASON PUBLIC LIMITED COMPANY', () => {
+    const index = buildBacklogIndex([
+      entry('Fortnum & Mason Plc', { townCity: 'London' }),
+    ]);
+    const hits = matchSnapshotCompany(
+      index,
+      company({
+        companyNumber: '00084909',
+        name: 'FORTNUM & MASON PUBLIC LIMITED COMPANY',
+        postTown: 'LONDON',
+      }),
+    );
+    expect(hits.map((h) => h.tier)).toEqual(['A']);
+  });
+
+  test('Red Loft LLP is not found under the company of the same name', () => {
+    const index = buildBacklogIndex([
+      entry('Red Loft LLP', { townCity: 'London' }),
+    ]);
+    const hits = matchSnapshotCompany(
+      index,
+      company({
+        companyNumber: '06509705',
+        name: 'RED LOFT LIMITED',
+        postTown: 'LONDON',
+      }),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  // The company's own name shares the key and states another kind: its previous name still gets its chance.
+  test('Galliford Try Plc is found under the previous name of the company since re-registered', () => {
+    const index = buildBacklogIndex([
+      entry('Galliford Try Plc', { townCity: 'Uxbridge' }),
+    ]);
+    const hits = matchSnapshotCompany(
+      index,
+      company({
+        companyNumber: '00836539',
+        name: 'GALLIFORD TRY LIMITED',
+        postTown: 'UXBRIDGE',
+        previousNames: [
+          'GALLIFORD TRY PLC',
+          'GALLIFORD P L C',
+          'GALLIFORD BRINDLEY LIMITED',
+        ],
+      }),
+    );
+    expect(hits.map((h) => h.tier)).toEqual(['B']);
+  });
+
+  // The picker's own rule, on two hits of one tier.
+  test('Red Loft LLP picks the partnership over the company of the same name and town', () => {
+    const org = entry('Red Loft LLP', { townCity: 'London' });
+    const out = pickForOrg(
+      [
+        {
+          entry: org,
+          company: company({
+            companyNumber: '06509705',
+            name: 'RED LOFT LIMITED',
+            postTown: 'LONDON',
+          }),
+          tier: 'A',
+          score: 1,
+        },
+        {
+          entry: org,
+          company: company({
+            companyNumber: 'OC301687',
+            name: 'RED LOFT LIMITED LIABILITY PARTNERSHIP',
+            postTown: 'LONDON',
+          }),
+          tier: 'A',
+          score: 1,
+        },
+      ],
+      'London',
+      null,
+    );
+    expect(out.kind).toBe('picked');
+    if (out.kind !== 'picked') return;
+    expect(out.hit.company.companyNumber).toBe('OC301687');
+  });
+});
+
 describe('pickForOrg — active preference crosses tiers (resolver cascade)', () => {
   const org = entry('Acme Care Limited');
   test('an active Tier-B successor beats an inactive Tier-A namesake', () => {

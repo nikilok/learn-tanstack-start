@@ -5,10 +5,14 @@ import {
   matchesHmrcLocality,
   matchTierA,
   matchTierASquash,
+  matchTierB,
+  matchTierC,
   matchTierD,
   normaliseForComparison,
   normaliseSearchQuery,
+  ofRegisterKind,
   parseHmrcName,
+  type ScoredCandidate,
   TIER_A2_SCORE,
 } from './pipeline';
 
@@ -329,5 +333,201 @@ describe('parseHmrcName — trailing numbers are only hints after a corporate su
     const p = parseHmrcName('SS Creative Solutions UK Ltd 15462184');
     expect(p.companyNumberHint).toBe('15462184');
     expect(p.parsedLegal).toBe('SS Creative Solutions UK Ltd');
+  });
+});
+
+describe('legal designations — long and short forms are one', () => {
+  // Unmapped from April to December 2026: every tier rejected the right company over the designation's form.
+  test('Fortnum & Mason Plc is FORTNUM & MASON PUBLIC LIMITED COMPANY', () => {
+    expect(
+      matchTierA(
+        'Fortnum & Mason Plc',
+        cand('FORTNUM & MASON PUBLIC LIMITED COMPANY'),
+      ),
+    ).toBe(1.0);
+  });
+
+  const exact: [string, string][] = [
+    ['Halma Plc', 'HALMA PUBLIC LIMITED COMPANY'],
+    ['Millcroft Services Plc', 'MILLCROFT SERVICES P.L.C.'],
+    ['Garrigues UK LLP', 'GARRIGUES UK LIMITED LIABILITY PARTNERSHIP'],
+    ['Wern Vets Ltd', 'WERN VETS CYF'],
+    ['Nant-y-Foel cyf', 'NANT-Y-FOEL CYFYNGEDIG'],
+    ['Oxford Downs Cricket Club', 'OXFORD DOWNS CRICKET CLUB CIC'],
+    [
+      "Birmingham Children's Trust",
+      "BIRMINGHAM CHILDREN'S TRUST COMMUNITY INTEREST COMPANY",
+    ],
+  ];
+  for (const [hmrc, ch] of exact) {
+    test(`"${hmrc}" = "${ch}"`, () => {
+      expect(matchTierA(hmrc, cand(ch))).toBe(1.0);
+    });
+  }
+
+  const squashed: [string, string][] = [
+    ['FW Thorpe', 'F.W. THORPE PUBLIC LIMITED COMPANY'],
+    ['Livewell Southwest (CIC)', 'LIVEWELL SOUTHWEST CIC'],
+    ['Corilla Plastics (Bridgend Ltd)', 'CORILLA PLASTICS (BRIDGEND) LIMITED'],
+    // Initials are not cut out of longer ones: both sides keep "RLLP".
+    ['Vinson & Elkins RLLP', 'VINSON & ELKINS R.L.L.P.'],
+  ];
+  for (const [hmrc, ch] of squashed) {
+    test(`"${hmrc}" ≡ "${ch}"`, () => {
+      expect(matchTierASquash(hmrc, cand(ch))).toBe(TIER_A2_SCORE);
+    });
+  }
+
+  // The register entry is made up; the previous name is the company's own.
+  test('a previous name is compared without its designation too', () => {
+    expect(
+      matchTierB(
+        'Prudential Corporation Plc',
+        cand('PRUDENTIAL PUBLIC LIMITED COMPANY', {
+          previous_company_names: [
+            'PRUDENTIAL CORPORATION PUBLIC LIMITED COMPANY',
+          ],
+        }),
+      ),
+    ).toBe(0.95);
+  });
+
+  // The register spelling is made up: a real name with its "and" written "&".
+  test('token similarity does not count the words of a long form', () => {
+    expect(
+      matchTierC(
+        'James Fisher & Sons plc',
+        cand('JAMES FISHER AND SONS PUBLIC LIMITED COMPANY'),
+      ),
+    ).toBe(1);
+  });
+
+  // Firms named as an LLP sat on a same-named company until December 2026.
+  test('names that state different kinds of body are not one name', () => {
+    for (const [hmrc, ch] of [
+      ['Red Loft LLP', 'RED LOFT LIMITED'],
+      ['Macfarlanes LLP', 'MACFARLANES LIMITED'],
+      ['Interneuron CIC', 'INTERNEURON LIMITED'],
+    ]) {
+      expect(matchTierA(hmrc, cand(ch))).toBeNull();
+      expect(matchTierASquash(hmrc, cand(ch))).toBeNull();
+      // An equal key is the squash tier's to claim or decline, never a near-miss.
+      expect(matchTierD(hmrc, cand(ch))).toBeNull();
+    }
+  });
+
+  // The register typed an "l" for the "I" and wrote "Limited" for the PLC.
+  test('a near-miss does not read the kind either', () => {
+    expect(
+      matchTierD(
+        'Atlantica Sustainable lnfrastructure Limited',
+        cand('ATLANTICA SUSTAINABLE INFRASTRUCTURE PLC'),
+      ),
+    ).toBe(0.9);
+  });
+
+  test('a name that states no kind matches a company of any', () => {
+    expect(matchTierA('Red Loft', cand('RED LOFT LIMITED'))).toBe(1.0);
+    expect(
+      matchTierA('Red Loft', cand('RED LOFT LIMITED LIABILITY PARTNERSHIP')),
+    ).toBe(1.0);
+  });
+
+  test('token similarity still carries a name the register gives another kind', () => {
+    expect(
+      matchTierC('volution Group Limited', cand('VOLUTION GROUP PLC')),
+    ).toBe(1);
+  });
+
+  // Joined to the holding company this way until December 2026.
+  test('a previous name of another kind is another body’s name', () => {
+    expect(
+      matchTierB(
+        'Prudential PLC',
+        cand('PRUDENTIAL AFRICA HOLDINGS LIMITED', {
+          previous_company_names: [
+            'PRUDENTIAL CORPORATION LIMITED',
+            'PRUDENTIAL LIMITED',
+          ],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  test('a re-registered company is found under its previous name of the register’s kind', () => {
+    const company = cand('GALLIFORD TRY LIMITED', {
+      previous_company_names: [
+        'GALLIFORD TRY PLC',
+        'GALLIFORD P L C',
+        'GALLIFORD BRINDLEY LIMITED',
+      ],
+    });
+    expect(matchTierA('Galliford Try Plc', company)).toBeNull();
+    expect(matchTierB('Galliford Try Plc', company)).toBe(0.95);
+  });
+
+  test('another company of the group is still another company', () => {
+    const sister = cand('FORTNUM AND MASON (LONDON) LIMITED');
+    expect(matchTierA('Fortnum & Mason Plc', sister)).toBeNull();
+    expect(matchTierASquash('Fortnum & Mason Plc', sister)).toBeNull();
+    expect(matchTierC('Fortnum & Mason Plc', sister)).toBeNull();
+  });
+
+  test('"Unlimited" stays part of a name', () => {
+    expect(matchTierA('Life Unlimited', cand('LIFE LIMITED'))).toBeNull();
+    expect(matchTierASquash('Life Unlimited', cand('LIFE LIMITED'))).toBeNull();
+  });
+
+  test('only the designation that ends a name comes off', () => {
+    expect(normaliseForComparison('DNIPRO UK LTD LIMITED')).toBe(
+      'DNIPRO UK LTD',
+    );
+  });
+});
+
+describe('ofRegisterKind', () => {
+  const scored = (
+    name: string,
+    companyNumber: string,
+    score = 1,
+  ): ScoredCandidate => ({
+    candidate: cand(name, { company_number: companyNumber }),
+    tier: 'A',
+    score,
+  });
+  const numbers = (candidates: ScoredCandidate[]) =>
+    candidates.map((c) => c.candidate.company_number);
+
+  // Both active, both in London: joined to the company until December 2026.
+  test('Red Loft LLP is the partnership, not the company of the same name', () => {
+    const kept = ofRegisterKind('Red Loft LLP', [
+      scored('RED LOFT LIMITED', '06509705'),
+      scored('RED LOFT LIMITED LIABILITY PARTNERSHIP', 'OC301687'),
+    ]);
+    expect(numbers(kept)).toEqual(['OC301687']);
+  });
+
+  test('a register name that states no kind narrows nothing', () => {
+    const both = [
+      scored('RED LOFT LIMITED', '06509705'),
+      scored('RED LOFT LIMITED LIABILITY PARTNERSHIP', 'OC301687'),
+    ];
+    expect(ofRegisterKind('Red Loft', both)).toBe(both);
+  });
+
+  test('with no candidate of the kind, every candidate stands', () => {
+    const companies = [
+      scored('RED LOFT LIMITED', '06509705'),
+      scored('RED LOFT CIC', '00000001'),
+    ];
+    expect(ofRegisterKind('Red Loft LLP', companies)).toBe(companies);
+  });
+
+  test('a weaker candidate of the kind does not displace the best-scored', () => {
+    const mixed = [
+      scored('RED LOFT LIMITED', '06509705', 1),
+      scored('RED LOFT PARTNERS LLP', 'OC000001', 0.9),
+    ];
+    expect(ofRegisterKind('Red Loft LLP', mixed)).toBe(mixed);
   });
 });

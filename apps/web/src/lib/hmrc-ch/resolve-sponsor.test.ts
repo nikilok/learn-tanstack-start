@@ -1427,6 +1427,69 @@ describe('resolveOneSponsor — legal designations in long form', () => {
     });
   });
 
+  // The search does not always return the partnership: the same-named company is then a namesake, not the sponsor.
+  test('Irwin Mitchell LLP is left for review when only the Limited of the name is returned', async () => {
+    const { fetchApi } = makeFetch([
+      [
+        '/search/companies',
+        {
+          items: [
+            {
+              company_number: '06789204',
+              title: 'IRWIN MITCHELL LIMITED',
+              company_status: 'active',
+              address: { locality: 'Sheffield' },
+            },
+          ],
+        },
+      ],
+      [
+        '/company/06789204',
+        {
+          company_number: '06789204',
+          company_name: 'IRWIN MITCHELL LIMITED',
+          company_status: 'active',
+          registered_office_address: { locality: 'Sheffield' },
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Irwin Mitchell LLP',
+      { townCity: 'Sheffield', county: null },
+      fetchApi,
+    );
+
+    expect(result.verdict).toBe('human_review');
+  });
+
+  // Made-up entry: the register gives the company's own number, which says which body it is whatever the name states.
+  test('a register name that carries the company’s number is not refused over its designation', async () => {
+    const { fetchApi } = makeFetch([
+      ['/search/companies', { items: [] }],
+      [
+        '/company/06789204',
+        {
+          company_number: '06789204',
+          company_name: 'IRWIN MITCHELL LIMITED',
+          company_status: 'active',
+        },
+      ],
+    ]);
+
+    const result = await resolveOneSponsor(
+      'Irwin Mitchell LLP (Co Reg: 06789204)',
+      noLocation,
+      fetchApi,
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'verified',
+      companyNumber: '06789204',
+      matchMethod: 'exact',
+    });
+  });
+
   // Made-up names: the kind points at the partnership in London, the place at the company in Leeds.
   test('kind and place that disagree leave the candidates for review', async () => {
     const items: SearchItem[] = [

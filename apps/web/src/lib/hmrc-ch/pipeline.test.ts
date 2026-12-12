@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   type CHCandidate,
+  isInexactOtherKind,
   matchesHmrcLocality,
   matchTierA,
   matchTierASquash,
@@ -692,5 +693,46 @@ describe('pickCandidate', () => {
         pickCandidate('Smith & Jones LLP', [limited('Leeds')], 'Hull', null),
       ),
     ).toBe('01111111');
+  });
+});
+
+describe('isInexactOtherKind', () => {
+  const match = (
+    over: Partial<Parameters<typeof isInexactOtherKind>[0]> = {},
+  ) => ({
+    matchMethod: 'token_sim',
+    legalName: 'Irwin Mitchell LLP',
+    companyName: 'IRWIN MITCHELL LIMITED',
+    registerNumber: null,
+    companyNumber: '06789204',
+    ...over,
+  });
+
+  // The search does not always return the partnership; the company of the same name is then the only candidate.
+  test('token similarity on a company of another kind is a namesake until looked at', () => {
+    expect(isInexactOtherKind(match())).toBe(true);
+    expect(isInexactOtherKind(match({ matchMethod: 'fuzzy_edit' }))).toBe(true);
+  });
+
+  test.each(['exact', 'exact_squash', 'previous_name'])(
+    'the %s tier reads the kind for itself',
+    (matchMethod) => {
+      expect(isInexactOtherKind(match({ matchMethod }))).toBe(false);
+    },
+  );
+
+  test('a company of the register’s kind, or a register name stating none, is not one', () => {
+    expect(
+      isInexactOtherKind(match({ companyName: 'IRWIN & MITCHELL LLP' })),
+    ).toBe(false);
+    expect(isInexactOtherKind(match({ legalName: 'Irwin Mitchell' }))).toBe(
+      false,
+    );
+  });
+
+  test('the company whose number the register gives is never one', () => {
+    expect(isInexactOtherKind(match({ registerNumber: '06789204' }))).toBe(
+      false,
+    );
   });
 });

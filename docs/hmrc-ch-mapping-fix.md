@@ -1743,6 +1743,11 @@ The kind a designation names is kept as evidence (`nameSameKind`):
 - Tiers C and D do not read the kind: they are inexact already. A register
   that writes `Limited` for a PLC still reaches its company, on the weakest
   tiers (`volution Group Limited`, `VOLUTION GROUP PLC`).
+- An inexact-tier winner whose name states another kind than the register's
+  goes to review: when the search does not return the partnership, the
+  company of the same name is a namesake until someone has looked.
+- The company whose number the register's own entry gives is compared without
+  the register's designation: the number says which body it is.
 - Among the best-scored candidates of the accepted tier, one of the kind the
   register's name states comes first, ahead of the locality tiebreak
   (`pickCandidate`). The active-status preference still comes before both.
@@ -1776,12 +1781,12 @@ the 316 sponsors the change can touch, and `decide` to each result:
 - 12 joins move to another company: mostly a sponsor named as a PLC or an LLP
   leaving a `Limited` it had reached on a previous name or on token
   similarity.
-- 27 get a proposal of another company and do not move. Most are a sponsor
+- 26 get a proposal of another company and do not move. Most are a sponsor
   named as an LLP and joined at `exact` to a company of the same name: the
   proposal is `exact` too, and the inline scorer, which does not read the
   designation, keeps the join or cannot decide. Those are corrected by hand
-  (`scripts/correct-mappings.ts`).
-- 184 keep their company, 75 of them with a stronger method recorded.
+  (`scripts/correct-mappings.ts`), as these were the same day.
+- 185 keep their company, 75 of them with a stronger method recorded.
 
 ---
 

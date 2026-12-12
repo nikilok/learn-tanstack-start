@@ -58,6 +58,7 @@ import {
 } from '../src/lib/hmrc-ch/name-only-guard.ts';
 import {
   type CHCandidate,
+  isInexactOtherKind,
   matchesHmrcLocality,
   matchTierA,
   matchTierASquash,
@@ -539,10 +540,18 @@ for (let i = 0; i < toVerify.length; i += 1) {
     }
     verifiedConfirmed += 1;
 
+    const registerNumber = parseHmrcName(org).companyNumberHint;
     if (
+      isInexactOtherKind({
+        matchMethod: verdict.matchMethod,
+        legalName: pick.entry.legal,
+        companyName: profile.company_name,
+        registerNumber,
+        companyNumber: profile.company_number,
+      }) ||
       isUnsupportedNameOnlyMatch({
         legalName: pick.entry.legal,
-        registerNumber: parseHmrcName(org).companyNumberHint,
+        registerNumber,
         matchMethod: verdict.matchMethod,
         companyNumber: profile.company_number,
         companyName: profile.company_name,

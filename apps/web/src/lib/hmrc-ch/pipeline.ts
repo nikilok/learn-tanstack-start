@@ -427,6 +427,33 @@ export function matchTierC(candidate: string, ch: CHCandidate): number | null {
   return score >= TIER_C_THRESHOLD ? score : null;
 }
 
+/** The methods that accept a company on a name that is not its own: token similarity and the near-miss tier. */
+const INEXACT_METHODS: ReadonlySet<string> = new Set([
+  'token_sim',
+  'fuzzy_edit',
+]);
+
+/**
+ * Whether an inexact match landed on a company whose name states another kind
+ * of body than the register's. Those tiers do not read the kind, so such a
+ * company is a namesake until someone has looked: "Irwin Mitchell LLP" is not
+ * joined to IRWIN MITCHELL LIMITED because the search left the partnership
+ * out. The company whose number the register itself gives is never one.
+ */
+export function isInexactOtherKind(match: {
+  matchMethod: string;
+  legalName: string;
+  companyName: string;
+  registerNumber: string | null | undefined;
+  companyNumber: string;
+}): boolean {
+  if (!INEXACT_METHODS.has(match.matchMethod)) return false;
+  if (match.registerNumber && match.registerNumber === match.companyNumber) {
+    return false;
+  }
+  return !nameSameKind(match.legalName, match.companyName);
+}
+
 /**
  * Narrows the best-scored candidates to those whose designation names the
  * kind of body the register's name states: "Spectra C.I.C." is the CIC, not

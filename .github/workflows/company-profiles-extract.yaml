@@ -86,7 +86,7 @@ jobs:
       # true; a cache miss just re-downloads once.
       - name: Restore model cache
         id: model-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/litert-lm
           key: litert-lm-cache-${{ hashFiles('packages/gemma/src/model-pin.ts') }}
@@ -113,7 +113,7 @@ jobs:
 
       - name: Save model cache
         if: always() && steps.model-present.outputs.present == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/litert-lm
           key: litert-lm-cache-${{ hashFiles('packages/gemma/src/model-pin.ts') }}

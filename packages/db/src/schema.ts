@@ -486,6 +486,14 @@ export const companyWebsites = pgTable(
     // and one whose homepage declines our crawler stays live while its proof
     // page answers (lib/websites/revalidate.ts).
     urlPinnedAt: timestamp('url_pinned_at'),
+    // When the row's company was searched a second time, its new results
+    // merged ahead of the stored ones (lib/websites/second-search.ts); NULL
+    // until it has been.
+    secondSearchedAt: timestamp('second_searched_at'),
+    // Sites judged by hand not to be the company's, each a host without its
+    // `www.` (lib/websites/rejected-site.ts); NULL when none. Kept so a later
+    // search cannot bank one again.
+    rejectedSites: jsonb('rejected_sites').$type<string[]>(),
   },
   (table) => [
     index('idx_company_websites_cursor').on(table.checkedAt.asc().nullsFirst()),

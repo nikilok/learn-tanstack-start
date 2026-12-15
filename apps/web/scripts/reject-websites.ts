@@ -1,11 +1,13 @@
 /**
  * Take sites judged not to be a company's off their rows and out of the rows'
  * banked search results, so no later walk or discovery pass chooses them
+ * again, and keep each on its row as rejected, so no later search banks it
  * again. A row holding the site goes back to `none` with its walk marker
- * kept. Search rows only: a registry's row takes its site back on the next
- * import. Every listed row is backed up exactly as stored before anything is
- * written, and every outcome, a write or none, holds only for the row still
- * as it was backed up. Prints counts only.
+ * kept; a row an earlier run left clean of the site is only given it to
+ * keep (`recorded`). Search rows only: a registry's row takes its site back
+ * on the next import. Every listed row is backed up exactly as stored before
+ * anything is written, and every outcome, a write or none, holds only for
+ * the row still as it was backed up. Prints counts only.
  *
  * Run from monorepo root:
  *   bun apps/web/scripts/reject-websites.ts --list=rejections.json

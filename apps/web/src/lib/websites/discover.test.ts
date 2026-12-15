@@ -6,6 +6,8 @@ import {
   candidateOrigins,
   decideFromCandidates,
   MAX_CANDIDATES,
+  type SearchedCompany,
+  secondQueries,
   siteOrigins,
 } from './discover';
 
@@ -164,6 +166,161 @@ describe('buildQuery', () => {
     // Guards the caller: an empty query would burn a credit and return the
     // whole web.
     expect(buildQuery('LIMITED', 'Leeds')).toBe('');
+  });
+});
+
+describe('secondQueries', () => {
+  const company = (over: Partial<SearchedCompany> = {}): SearchedCompany => ({
+    companyName: 'ACME WIDGETS LIMITED',
+    town: 'Leeds',
+    sponsorNames: ['Acme Widgets Ltd'],
+    registerTowns: ['LEEDS'],
+    ...over,
+  });
+
+  test('asks the legal name as an exact phrase when the register adds no name and no town', () => {
+    expect(secondQueries(company())).toEqual([
+      { kind: 'quoted_name', query: '"ACME WIDGETS LIMITED"' },
+    ]);
+  });
+
+  test("asks at the register's town where that is another place", () => {
+    expect(
+      secondQueries(company({ registerTowns: ['Leeds', 'Bradford'] })),
+    ).toEqual([{ kind: 'register_town', query: 'ACME WIDGETS Bradford' }]);
+  });
+
+  test('a town written another way, or inside the other, is the same place', () => {
+    for (const [town, registerTown] of [
+      ['St. Albans', 'ST ALBANS'],
+      ['Newcastle upon Tyne', 'Newcastle'],
+      ['Leeds', 'West Leeds'],
+    ]) {
+      const [query] = secondQueries(
+        company({ town, registerTowns: [registerTown] }),
+      );
+      expect(query.kind).toBe('quoted_name');
+    }
+  });
+
+  test('a company with no registered town is asked at the register one', () => {
+    // The first query was the name alone, so the town makes a new search.
+    expect(secondQueries(company({ town: '' }))).toEqual([
+      { kind: 'register_town', query: 'ACME WIDGETS LEEDS' },
+    ]);
+  });
+
+  test("the register's trading name leads, at the registered town", () => {
+    expect(
+      secondQueries(
+        company({ sponsorNames: ['Acme Widgets Ltd T/A Acme Dental'] }),
+      ),
+    ).toEqual([
+      { kind: 'register_name', query: 'Acme Dental Leeds' },
+      { kind: 'quoted_name', query: '"ACME WIDGETS LIMITED"' },
+    ]);
+  });
+
+  test("the trading name is asked at the register's town where there is one", () => {
+    expect(
+      secondQueries(
+        company({
+          sponsorNames: ['Acme Widgets Ltd T/A Acme Dental'],
+          registerTowns: ['Bradford'],
+        }),
+      ),
+    ).toEqual([
+      { kind: 'register_name', query: 'Acme Dental Bradford' },
+      { kind: 'register_town', query: 'ACME WIDGETS Bradford' },
+    ]);
+  });
+
+  test('a register name that is the registered one reworded buys no query', () => {
+    // Spacing, punctuation, the legal form, a leading THE and UK: one search.
+    for (const sponsorName of [
+      'The Acme-Widgets (UK) Limited',
+      'ACMEWIDGETS LTD',
+      'Acme Widgets U.K. Ltd.',
+      'A.C.M.E. Widgets',
+    ]) {
+      expect(
+        secondQueries(company({ sponsorNames: [sponsorName] })).map(
+          (query) => query.kind,
+        ),
+      ).toEqual(['quoted_name']);
+    }
+    expect(
+      secondQueries(
+        company({
+          companyName: 'ACME & SONS LIMITED',
+          sponsorNames: ['Acme and Sons Ltd'],
+        }),
+      ).map((query) => query.kind),
+    ).toEqual(['quoted_name']);
+  });
+
+  test('a register name that differs by a digit is another name', () => {
+    expect(
+      secondQueries(company({ sponsorNames: ['Acme Widgets 2 Ltd'] }))[0],
+    ).toEqual({ kind: 'register_name', query: 'Acme Widgets 2 Leeds' });
+  });
+
+  test("the registered name at the register's town is asked once, not twice", () => {
+    // The register's own entry would make the same search as the town query.
+    expect(
+      secondQueries(
+        company({
+          sponsorNames: ['ACME WIDGETS LTD'],
+          registerTowns: ['Bradford'],
+        }),
+      ),
+    ).toEqual([{ kind: 'register_town', query: 'ACME WIDGETS Bradford' }]);
+  });
+
+  test('only the first register name that makes a new search is asked', () => {
+    const queries = secondQueries(
+      company({
+        sponsorNames: [
+          'Acme Widgets Limited',
+          'Acme Widgets Ltd T/A Acme Dental',
+          'Acme Widgets Ltd T/A Acme Smiles',
+        ],
+      }),
+    );
+    expect(queries).toEqual([
+      { kind: 'register_name', query: 'Acme Dental Leeds' },
+      { kind: 'quoted_name', query: '"ACME WIDGETS LIMITED"' },
+    ]);
+  });
+
+  test('a name with no legal form and no town is still asked as an exact phrase', () => {
+    // The phrase has the first query's words and is another search all the same;
+    // read as the same one, the company would be asked nothing, on every run.
+    expect(
+      secondQueries(
+        company({
+          companyName: 'ACME WIDGETS',
+          town: '',
+          sponsorNames: ['Acme Widgets'],
+          registerTowns: [],
+        }),
+      ),
+    ).toEqual([{ kind: 'quoted_name', query: '"ACME WIDGETS"' }]);
+  });
+
+  test('a quote in the name cannot end the phrase early', () => {
+    expect(
+      secondQueries(company({ companyName: 'ACME "WIDGETS" LIMITED' }))[0]
+        .query,
+    ).toBe('"ACME WIDGETS LIMITED"');
+  });
+
+  test('a name too thin for the first query is asked nothing', () => {
+    expect(
+      secondQueries(
+        company({ companyName: 'LIMITED', sponsorNames: ['Acme Dental'] }),
+      ),
+    ).toEqual([]);
   });
 });
 

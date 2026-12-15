@@ -26,12 +26,20 @@ const listed = (
     companyNumber,
     url,
     candidates,
+    rejectedSites: null,
     rowHash: `hash-${companyNumber}`,
   },
 });
 const onSite = listed('03260168', trust, [`${trust}/about`]);
 const banking = listed('04111111', null, [`${trust}/`, 'https://club.co.uk']);
-const clean = listed('05222222', null, ['https://club.co.uk']);
+// Stripped of the site by an earlier run, before rows kept their rejected sites.
+const stripped = listed('05222222', null, ['https://club.co.uk']);
+const bare = listed('08555555', null, ['https://club.co.uk']);
+/** A row that shows the rejection in full: clean of the site, and keeping it as rejected. */
+const clean: ListedRow = {
+  ...bare,
+  snapshot: { ...bare.snapshot, rejectedSites: ['club-trust.org'] },
+};
 const entry = (companyNumber: string) => ({ companyNumber, url: trust });
 
 describe('parseRejections', () => {
@@ -65,17 +73,23 @@ describe('parseRejections', () => {
 describe('planRun', () => {
   test('reads every listed row and plans each rejection from it', async () => {
     let asked: readonly string[] = [];
-    const plan = await planRun(
-      ['03260168', '04111111', '05222222', '06333333'].map(entry),
-      async (numbers) => {
-        asked = numbers;
-        return [onSite, banking, clean];
-      },
-    );
-    expect(asked).toEqual(['03260168', '04111111', '05222222', '06333333']);
+    const numbers = [
+      '03260168',
+      '04111111',
+      '05222222',
+      '08555555',
+      '06333333',
+    ];
+    const plan = await planRun(numbers.map(entry), async (asking) => {
+      asked = asking;
+      return [onSite, banking, stripped, clean];
+    });
+    expect(asked).toEqual(numbers);
     expect(plan.planned).toEqual({
       reset: 1,
       stripped: 1,
+      // An earlier run's rejection, kept on the row from now on.
+      recorded: 1,
       unchanged: 1,
       missing: 1,
       not_search: 0,
@@ -117,23 +131,37 @@ describe('applyRun', () => {
   };
 
   test('backs every row up as stored, one with nothing to change too, before rejecting any', async () => {
-    const entries = [entry('03260168'), entry('04111111'), entry('05222222')];
-    const plan = await planRun(entries, async () => [onSite, banking, clean]);
-    const run = recorder(['reset', 'stripped', 'unchanged']);
+    const entries = ['03260168', '04111111', '05222222', '08555555'].map(entry);
+    const plan = await planRun(entries, async () => [
+      onSite,
+      banking,
+      stripped,
+      clean,
+    ]);
+    const run = recorder(['reset', 'stripped', 'recorded', 'unchanged']);
     const result = await applyRun(entries, plan, run.deps);
     expect(run.calls).toEqual([
       'backup',
       'reject 03260168',
       'reject 04111111',
       'reject 05222222',
+      'reject 08555555',
     ]);
     expect(run.backedUp()).toEqual([
       onSite.stored,
       banking.stored,
+      stripped.stored,
       clean.stored,
     ]);
     expect(result).toEqual({
-      applied: { reset: 1, stripped: 1, unchanged: 1, missing: 0, moved: 0 },
+      applied: {
+        reset: 1,
+        stripped: 1,
+        recorded: 1,
+        unchanged: 1,
+        missing: 0,
+        moved: 0,
+      },
       failure: null,
     });
   });
@@ -181,7 +209,14 @@ describe('applyRun', () => {
       recorder().deps,
     );
     expect(missing).toEqual({
-      applied: { reset: 0, stripped: 0, unchanged: 0, missing: 1, moved: 0 },
+      applied: {
+        reset: 0,
+        stripped: 0,
+        recorded: 0,
+        unchanged: 0,
+        missing: 1,
+        moved: 0,
+      },
       failure,
     });
   });

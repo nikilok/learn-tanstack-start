@@ -407,6 +407,20 @@
       "when": 1796843789107,
       "tag": "0059_page_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797334181900,
+      "tag": "0060_website_second_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797334586219,
+      "tag": "0061_website_rejected_sites",
+      "breakpoints": true
     }
   ]
 }

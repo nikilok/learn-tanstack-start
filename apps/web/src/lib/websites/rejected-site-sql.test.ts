@@ -14,12 +14,21 @@ const held = {
   companyNumber: '03260168',
   url: trust,
   candidates,
+  rejectedSites: null as unknown,
   rowHash: 'e3b0c44298fc1c149afbf4c8996fb924',
 };
-// The same row backed up without the site anywhere on it.
-const clean = { ...held, url: null, candidates: ['https://www.club.co.uk/'] };
+// The same row backed up without the site on it, and keeping it as rejected.
+const clean = {
+  ...held,
+  url: null,
+  candidates: ['https://www.club.co.uk/'],
+  rejectedSites: ['club-trust.org'],
+};
 const written = [{ company_number: '03260168' }];
-const guard = 'WHERE company_number = $2 AND md5(company_websites::text) = $3';
+/** The guard every write ends on, its two values the last bound. */
+const guard = (first: number) =>
+  `WHERE company_number = $${first} AND md5(company_websites::text) = $${first + 1}`;
+const rejected = JSON.stringify(['club-trust.org']);
 
 describe('makeReadListed', () => {
   test('reads each listed row exactly as stored, with its source and the hash its rejection is guarded on', async () => {
@@ -28,6 +37,7 @@ describe('makeReadListed', () => {
       company_number: '03260168',
       url: trust,
       candidates,
+      rejected_sites: null,
       source: 'search',
       checked_at: '2026-10-20T03:00:00.123456',
     };
@@ -66,9 +76,12 @@ describe('makeRejectSite', () => {
     const text = flat(calls[0].text);
     expect(text).toContain("url = NULL, status = 'none', evidence = 'none'");
     // Every column it clears is in the hash: checked_at, verified_at and the rest.
-    expect(text).toContain(guard);
+    expect(text).toContain(guard(3));
+    // Kept on the row, so a later search cannot bank the site again.
+    expect(text).toContain('rejected_sites = $2::jsonb');
     expect(calls[0].params).toEqual([
       JSON.stringify(['https://www.club.co.uk/']),
+      rejected,
       '03260168',
       held.rowHash,
     ]);
@@ -85,8 +98,34 @@ describe('makeRejectSite', () => {
     );
     const text = flat(calls[0].text);
     const set = text.slice(text.indexOf(' SET '), text.indexOf(' WHERE '));
-    expect(set).toBe(' SET candidates = $1::jsonb');
-    expect(text).toContain(guard);
+    expect(set).toBe(' SET candidates = $1::jsonb, rejected_sites = $2::jsonb');
+    expect(text).toContain(guard(3));
+  });
+
+  test('a row clean of the site is only given it to keep as rejected, under the same guard', async () => {
+    // What a rejection made before rows kept their rejected sites left behind.
+    const stripped = { ...clean, rejectedSites: null };
+    const { sql, calls } = makeFakeSql(written);
+    expect(await makeRejectSite(sql)(stripped, trust)).toBe('recorded');
+    expect(calls).toHaveLength(1);
+    const text = flat(calls[0].text);
+    const set = text.slice(text.indexOf(' SET '), text.indexOf(' WHERE '));
+    expect(set).toBe(' SET rejected_sites = $1::jsonb');
+    expect(text).toContain(guard(2));
+    expect(calls[0].params).toEqual([rejected, '03260168', held.rowHash]);
+    const moved = makeFakeSql([]);
+    expect(await makeRejectSite(moved.sql)(stripped, trust)).toBe('moved');
+  });
+
+  test('a site joins the ones the row already keeps as rejected', async () => {
+    const { sql, calls } = makeFakeSql(written);
+    await makeRejectSite(sql)(
+      { ...clean, rejectedSites: ['other-club.example'] },
+      trust,
+    );
+    expect(calls[0].params[0]).toBe(
+      JSON.stringify(['other-club.example', 'club-trust.org']),
+    );
   });
 
   test('nothing to change writes nothing, once the row is confirmed as backed up', async () => {

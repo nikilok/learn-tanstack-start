@@ -56,6 +56,7 @@ export async function planRun(
   const planned: Counts = {
     reset: 0,
     stripped: 0,
+    recorded: 0,
     unchanged: 0,
     missing: 0,
     not_search: 0,
@@ -72,7 +73,9 @@ export async function planRun(
             ? 'unchanged'
             : change.reset
               ? 'reset'
-              : 'stripped'
+              : change.stripped
+                ? 'stripped'
+                : 'recorded'
     ] += 1;
   }
   // A registry's row takes its site back on the next import.
@@ -107,6 +110,7 @@ export async function applyRun(
   const applied: Counts = {
     reset: 0,
     stripped: 0,
+    recorded: 0,
     unchanged: 0,
     missing: 0,
     moved: 0,

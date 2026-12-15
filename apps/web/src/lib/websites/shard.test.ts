@@ -68,16 +68,19 @@ describe('workerSearchCeiling', () => {
   });
 });
 
-const WORKFLOW = new URL(
-  '../../../../../.github/workflows/discover-websites-search.yaml',
-  import.meta.url,
-);
+/** The workflows that split a run across workers, each with its own copy of the split step. */
+const WORKFLOWS = ['discover-websites-search', 'second-search-websites'];
 
-/** Runs the workflow's own split step as Actions would, returning its exit status and outputs. */
+/** Runs a workflow's own split step as Actions would, returning its exit status and outputs. */
 async function runSplit(
+  name: string,
   shards: string,
 ): Promise<{ status: number | null; output: string }> {
-  const workflow = Bun.YAML.parse(await Bun.file(WORKFLOW).text()) as {
+  const file = new URL(
+    `../../../../../.github/workflows/${name}.yaml`,
+    import.meta.url,
+  );
+  const workflow = Bun.YAML.parse(await Bun.file(file).text()) as {
     jobs: { plan: { steps: { run: string }[] } };
   };
   const dir = mkdtempSync(join(tmpdir(), 'split-'));
@@ -94,14 +97,14 @@ async function runSplit(
   }
 }
 
-describe("the workflow's split step", () => {
+describe.each(WORKFLOWS)("the %s workflow's split step", (name) => {
   test.each([
     ['', 1],
     ['1', 1],
     ['12', 12],
     [String(MAX_SHARDS), MAX_SHARDS],
   ])('accepts %p as %p workers', async (input, count) => {
-    const { status, output } = await runSplit(input);
+    const { status, output } = await runSplit(name, input);
     expect(status).toBe(0);
     expect(output).toBe(
       `count=${count}\nshards=${JSON.stringify([...Array(count).keys()])}\n`,
@@ -119,7 +122,7 @@ describe("the workflow's split step", () => {
     // range then hangs the job.
     ['99999999999999999999'],
   ])('rejects %p before writing a matrix', async (input) => {
-    const { status, output } = await runSplit(input);
+    const { status, output } = await runSplit(name, input);
     expect(status).toBe(1);
     expect(output).toBe('');
   });

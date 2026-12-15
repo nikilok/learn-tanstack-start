@@ -15,6 +15,8 @@ export type RowSnapshot = {
   companyNumber: string;
   url: string | null;
   candidates: unknown;
+  /** The sites the row keeps as rejected, as stored. */
+  rejectedSites: unknown;
   /** `md5(row::text)` when it was backed up. */
   rowHash: string;
 };
@@ -26,8 +28,13 @@ export type ListedRow = {
   snapshot: RowSnapshot;
 };
 
-/** What rejecting a site did to one row. */
-export type RejectOutcome = 'reset' | 'stripped' | 'unchanged' | 'moved';
+/** What rejecting a site did to one row; `recorded` when all it had to do was keep the site as rejected. */
+export type RejectOutcome =
+  | 'reset'
+  | 'stripped'
+  | 'recorded'
+  | 'unchanged'
+  | 'moved';
 
 /** Read the listed rows as stored now, each with the hash its rejection is guarded on. */
 export function makeReadListed(sql: Sql) {
@@ -47,6 +54,7 @@ export function makeReadListed(sql: Sql) {
           companyNumber: stored.company_number as string,
           url: (stored.url as string | null) ?? null,
           candidates: stored.candidates,
+          rejectedSites: stored.rejected_sites,
           rowHash: r.row_hash as string,
         },
       };
@@ -59,7 +67,7 @@ function asJson(value: unknown): string | null {
   return value === null || value === undefined ? null : JSON.stringify(value);
 }
 
-/** Reject a site on one row, from its backed-up snapshot: back to `none` if it holds it, and out of its banked candidates. */
+/** Reject a site on one row, from its backed-up snapshot: back to `none` if it holds it, out of its banked candidates, and kept on the row as rejected. */
 export function makeRejectSite(sql: Sql) {
   return async (
     row: RowSnapshot,
@@ -76,32 +84,56 @@ export function makeRejectSite(sql: Sql) {
       return same.length === 0 ? 'moved' : 'unchanged';
     }
     const candidates = asJson(change.candidates);
-    // The walk marker stays: the row was read, and the site is gone from all a walk reads. A pin goes with the address it pinned.
-    const updated = change.reset
-      ? await sql`
+    const rejected = JSON.stringify(change.rejectedSites);
+    /** The outcome of a guarded write: `moved` when the row no longer hashes as backed up. */
+    const written = (updated: unknown[], outcome: RejectOutcome) =>
+      updated.length === 0 ? 'moved' : outcome;
+    if (change.reset) {
+      // The walk marker stays: the row was read, and the site is gone from all a walk reads. A pin goes with the address it pinned.
+      return written(
+        await sql`
           UPDATE company_websites SET
-            url           = NULL,
-            status        = 'none',
-            evidence      = 'none',
-            evidence_url  = NULL,
-            confidence    = NULL,
-            checked_at    = NULL,
-            verified_at   = NULL,
-            failure_count = 0,
-            walk_attempts = 0,
-            url_pinned_at = NULL,
-            candidates    = ${candidates}::jsonb
+            url            = NULL,
+            status         = 'none',
+            evidence       = 'none',
+            evidence_url   = NULL,
+            confidence     = NULL,
+            checked_at     = NULL,
+            verified_at    = NULL,
+            failure_count  = 0,
+            walk_attempts  = 0,
+            url_pinned_at  = NULL,
+            candidates     = ${candidates}::jsonb,
+            rejected_sites = ${rejected}::jsonb
           WHERE company_number = ${row.companyNumber}
             AND md5(company_websites::text) = ${row.rowHash}
           RETURNING company_number
-        `
-      : await sql`
-          UPDATE company_websites SET candidates = ${candidates}::jsonb
+        `,
+        'reset',
+      );
+    }
+    if (change.stripped) {
+      return written(
+        await sql`
+          UPDATE company_websites SET
+            candidates     = ${candidates}::jsonb,
+            rejected_sites = ${rejected}::jsonb
           WHERE company_number = ${row.companyNumber}
             AND md5(company_websites::text) = ${row.rowHash}
           RETURNING company_number
-        `;
-    if (updated.length === 0) return 'moved';
-    return change.reset ? 'reset' : 'stripped';
+        `,
+        'stripped',
+      );
+    }
+    // Clean of the site already: only kept as rejected, so a later search cannot bank it.
+    return written(
+      await sql`
+        UPDATE company_websites SET rejected_sites = ${rejected}::jsonb
+        WHERE company_number = ${row.companyNumber}
+          AND md5(company_websites::text) = ${row.rowHash}
+        RETURNING company_number
+      `,
+      'recorded',
+    );
   };
 }

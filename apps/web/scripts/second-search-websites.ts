@@ -46,6 +46,7 @@ import {
 import {
   searchAgain,
   type SecondSearchSummary,
+  sliceDrained,
   storedClass,
   takeKept,
 } from '../src/lib/websites/second-search.ts';
@@ -168,12 +169,9 @@ if (!sample) {
     },
   );
   printSearched(summary);
-  // Fewer rows than asked for, every one reached and none left behind: the slice has no more.
-  const drained =
-    summary.selected < maxRows &&
-    summary.processed === summary.selected &&
-    summary.errored === 0;
-  console.log(`  slice_drained       : ${drained ? 'yes' : 'no'}`);
+  console.log(
+    `  slice_drained       : ${sliceDrained(summary, maxRows) ? 'yes' : 'no'}`,
+  );
   setGitHubOutput('searched', String(summary.searched));
   setGitHubOutput('banked', String(summary.banked));
   gate(summary);

@@ -245,6 +245,22 @@ export type SecondSearchSummary = {
 /** Heartbeat interval. Counts only, never a company or a URL. */
 const HEARTBEAT_ROWS = 100;
 
+/**
+ * Whether a run left its slice with nothing more to search: it took fewer
+ * rows than it asked for, and every one was stored or was too thin to search.
+ * A row the run reached and did not store is still to be searched: one it ran
+ * out of credits on, one whose search failed, one the database refused.
+ */
+export function sliceDrained(
+  summary: SecondSearchSummary,
+  maxRows: number,
+): boolean {
+  return (
+    summary.selected < maxRows &&
+    summary.banked + summary.unsearchable === summary.selected
+  );
+}
+
 /** A failed search, as the loop reads one. */
 type Failed = Extract<SearchResult, { ok: false }>;
 

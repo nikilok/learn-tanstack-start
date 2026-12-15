@@ -11,6 +11,7 @@ import {
   type SecondSearchConfig,
   type SecondSearchDeps,
   type SecondSearchRow,
+  sliceDrained,
   storedClass,
   takeKept,
 } from './second-search';
@@ -681,5 +682,54 @@ describe('searchAgain', () => {
     expect(h.logs[0]).toMatch(
       /^ {2}100\/100: \d+ searched, \d+ with a new site$/,
     );
+  });
+});
+
+describe('sliceDrained', () => {
+  /** Run the loop over two companies and say whether it left the slice drained, having asked for `maxRows`. */
+  const drainedAfter = async (
+    over: Parameters<typeof harness>[0],
+    maxRows = 10,
+    maxSearches = 100,
+  ) => {
+    const rows = [row(), row({ companyNumber: '03260169' })];
+    const h = harness({ rows, ...over });
+    const summary = await searchAgain(config({ maxRows, maxSearches }), h.deps);
+    return sliceDrained(summary, maxRows);
+  };
+
+  test('a run that took fewer rows than it asked for, and stored them all, drained its slice', async () => {
+    expect(await drainedAfter({})).toBe(true);
+  });
+
+  test('a run that took all it asked for may have left more behind', async () => {
+    expect(await drainedAfter({}, 2)).toBe(false);
+  });
+
+  test('a row the run reached and did not store is still to be searched', async () => {
+    // Each was read as drained while it counted rows reached and rows failed.
+    const lastRowOutOfCredits: SearchResult[] = [
+      { ok: true, urls: [] },
+      { ok: false, reason: 'out_of_credits' },
+    ];
+    expect(await drainedAfter({ results: lastRowOutOfCredits })).toBe(false);
+    expect(await drainedAfter({ bank: async () => false })).toBe(false);
+    const lastSearchFailed: SearchResult[] = [
+      { ok: true, urls: [] },
+      { ok: false, reason: 'network' },
+    ];
+    expect(await drainedAfter({ results: lastSearchFailed })).toBe(false);
+  });
+
+  test('a run stopped by its budget has not drained its slice', async () => {
+    expect(await drainedAfter({}, 10, 1)).toBe(false);
+  });
+
+  test('a name too thin to search cannot hold a slice open: no run will ever store it', async () => {
+    const rows = [
+      row(),
+      row({ companyNumber: '03260169', companyName: 'LTD' }),
+    ];
+    expect(await drainedAfter({ rows })).toBe(true);
   });
 });

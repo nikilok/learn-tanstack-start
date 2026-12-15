@@ -1,0 +1,164 @@
+name: Second Search for Company Websites
+
+# Searches again for companies whose first search returned nothing that names
+# them: settled, empty search rows of active companies still on the sponsor
+# register, whose stored results hold no usable site naming the company. Each
+# is asked one or two differently worded queries, and the new results are
+# stored ahead of the old ones. Each row is searched this way once.
+#
+# It reads no page and writes no answer. A row that gained a usable site has
+# its walk marker cleared, so the next "Re-walk Company Websites (Search)" run
+# settles it with the proof rules that workflow already has; dispatch that one
+# afterwards. Nothing publishes from the new results before it runs.
+#
+# Manual only. Each worker searches its own slice (shard.ts), so none pays for
+# another's company, and a dispatch resumes where the last one stopped.
+#
+# COSTS MONEY. Every query spends one Serper credit, at most two a company.
+# Both the rows taken and the searches run are capped per worker, and the
+# script clamps each worker to its share of a fixed run ceiling (shard.ts)
+# whatever is dispatched here: the inputs below can lower the spend, never
+# raise it past that.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max-rows:
+        description: 'Companies each worker searches this run (default 500)'
+        required: false
+        type: number
+      max-searches:
+        description: 'Hard ceiling on credits each worker spends (defaults to twice max-rows)'
+        required: false
+        type: number
+      shards:
+        description: 'Parallel workers, each searching its own slice (1-16, default 1)'
+        required: false
+        type: number
+
+# Read-only token: the job reads and writes Neon and calls Serper; it pushes nothing.
+permissions:
+  contents: read
+
+concurrency:
+  group: second-search-websites
+  cancel-in-progress: false
+
+jobs:
+  # Turns the shards input into the matrix below, validated as text
+  # (shard.test.ts runs this step).
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      count: ${{ steps.split.outputs.count }}
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - name: Plan the split
+        id: split
+        shell: bash
+        env:
+          SHARDS: ${{ github.event.inputs.shards }}
+        run: |
+          COUNT="${SHARDS:-1}"
+          case "$COUNT" in
+            [1-9]|1[0-6]) ;;
+            *) echo "shards must be a whole number from 1 to 16"; exit 1 ;;
+          esac
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "shards=$(jq -nc --argjson n "$COUNT" '[range($n)]')" >> "$GITHUB_OUTPUT"
+
+  search:
+    needs: plan
+    name: search ${{ matrix.shard }}/${{ needs.plan.outputs.count }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      # Leaves room under the account's 20 concurrent jobs for other workflows.
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Checkout repository
+        # Pinned: this job's secret step runs whatever the checkout leaves.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        shell: bash
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.PICKER_PACKAGES_TOKEN }}
+
+      - name: Search again
+        shell: bash
+        # Inputs go through env, never interpolated into the script; the
+        # secrets are scoped to this step.
+        env:
+          POSTGRES_URL: ${{ secrets.POSTGRES_URL }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          MAX_ROWS: ${{ github.event.inputs.max-rows }}
+          MAX_SEARCHES: ${{ github.event.inputs.max-searches }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.plan.outputs.count }}
+        run: |
+          set -o pipefail
+          # Built as an array and expanded quoted, and each number checked as
+          # text: a dispatch by API or CLI sends strings, whatever the type.
+          ARGS=("--shard=$SHARD/$SHARD_COUNT")
+          if [ -n "$MAX_ROWS" ]; then
+            case "$MAX_ROWS" in
+              ''|*[!0-9]*) echo "max-rows must be a positive integer"; exit 1 ;;
+            esac
+            ARGS+=("--max-rows=$MAX_ROWS")
+          fi
+          if [ -n "$MAX_SEARCHES" ]; then
+            case "$MAX_SEARCHES" in
+              ''|*[!0-9]*) echo "max-searches must be a positive integer"; exit 1 ;;
+            esac
+            ARGS+=("--max-searches=$MAX_SEARCHES")
+          fi
+          bun apps/web/scripts/second-search-websites.ts "${ARGS[@]}" | tee /tmp/second-search-websites.log
+
+      - name: Write job summary
+        if: always()
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.plan.outputs.count }}
+        run: |
+          LOG=/tmp/second-search-websites.log
+          if [ ! -f "$LOG" ]; then exit 0; fi
+          extract() { grep -E "^  $1 +:" "$LOG" | tail -n1 | sed -E "s/^  $1 +: //" || true; }
+          {
+            echo "## Second Website Search (worker $SHARD/$SHARD_COUNT)"
+            echo ""
+            echo "| Metric | Value |"
+            echo "| --- | --- |"
+            echo "| 🎯 Selected | $(extract selected) |"
+            echo "| ⚙️ Processed | $(extract processed) |"
+            echo "| 🔎 Searched | $(extract searched) |"
+            echo "| 🏷️ By register name | $(extract by_register_name) |"
+            echo "| 🏙️ By register town | $(extract by_register_town) |"
+            echo "| 💬 By quoted name | $(extract by_quoted_name) |"
+            echo "| ✨ With a new site | $(extract with_new_site) |"
+            echo "| ➖ Nothing new | $(extract nothing_new) |"
+            echo "| 🌐 New sites | $(extract new_sites) |"
+            echo "| ⛔ Results on rejected sites | $(extract rejected_results) |"
+            echo "| 💾 Banked | $(extract banked) |"
+            echo "| 🚫 Unsearchable | $(extract unsearchable) |"
+            echo "| 🗃️ Unpersisted | $(extract unpersisted) |"
+            echo "| ❌ Errored | $(extract errored) |"
+            echo "| 💸 Credits lost | $(extract credits_lost) |"
+            echo "| 🛑 Stopped early | $(extract stopped_early) |"
+            echo "| ✅ Slice drained | $(extract slice_drained) |"
+            echo "| 💳 Credits spent | $(extract credits_spent) |"
+          } >> "$GITHUB_STEP_SUMMARY"

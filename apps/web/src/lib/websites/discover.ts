@@ -24,6 +24,7 @@
  * discarded rather than guessed at.
  */
 
+import { registerNames } from './company-naming';
 import { isDiscoveryAggregator } from './crowded-hosts';
 import type { WebsiteEvidence } from './decide';
 import type { PageRead } from './name-and-place';
@@ -184,4 +185,85 @@ export function buildQuery(companyName: string, town: string): string {
   const name = companyName.replace(SUFFIX, ' ').replace(/\s+/g, ' ').trim();
   if (!name) return '';
   return town.trim() ? `${name} ${town.trim()}` : name;
+}
+
+/** What a second search asks by: a name the sponsor register lists, the register's town, or the legal name as an exact phrase. */
+export type SecondQueryKind = 'register_name' | 'register_town' | 'quoted_name';
+
+/** One query of a second search. */
+export type SecondQuery = { kind: SecondQueryKind; query: string };
+
+/** What the queries read of a company. */
+export type SearchedCompany = {
+  companyName: string;
+  /** The registered town, which the first query used. */
+  town: string;
+  /** Sponsor-register entries for the company, trading names included. */
+  sponsorNames: readonly string[];
+  /** Towns the sponsor register lists the company at. */
+  registerTowns: readonly string[];
+};
+
+/** A query as a search reads it: letters and digits alone, without a leading THE or the word UK. */
+function queryKey(query: string): string {
+  const words = query
+    .toUpperCase()
+    .replace(/\bU\.\s?K\b\.?/g, ' UK ')
+    .replace(/&/g, ' AND ')
+    .split(/[^A-Z0-9]+/)
+    .filter((word) => word && word !== 'UK');
+  return (words[0] === 'THE' ? words.slice(1) : words).join('');
+}
+
+/** A town's letters, upper-cased. */
+function townKey(town: string): string {
+  return town.toUpperCase().replace(/[^A-Z]/g, '');
+}
+
+/** The first register town that is another place than the registered one: neither name inside the other. */
+function otherTown(
+  registered: string,
+  registerTowns: readonly string[],
+): string | undefined {
+  const own = townKey(registered);
+  return registerTowns.find((town) => {
+    const key = townKey(town);
+    if (!key) return false;
+    // No registered town: the first query asked by the name alone.
+    return !own || (!own.includes(key) && !key.includes(own));
+  });
+}
+
+/** The legal name as an exact phrase. */
+function quotedName(companyName: string): string {
+  const name = companyName.replace(/"/g, ' ').replace(/\s+/g, ' ').trim();
+  return `"${name}"`;
+}
+
+/**
+ * The queries of a second search, none of them the first query reworded only
+ * in spacing, punctuation or legal form: a name the sponsor register lists,
+ * then the registered name at the register's town where that is another place,
+ * else the legal name as an exact phrase. The register's name leads.
+ */
+export function secondQueries(company: SearchedCompany): SecondQuery[] {
+  const first = buildQuery(company.companyName, company.town);
+  // A name too thin for the first query is too thin for any.
+  if (!first) return [];
+  const town = otherTown(company.town, company.registerTowns);
+  const reworded: SecondQuery = town
+    ? { kind: 'register_town', query: buildQuery(company.companyName, town) }
+    : { kind: 'quoted_name', query: quotedName(company.companyName) };
+  const asked = new Set([queryKey(first)]);
+  const queries: SecondQuery[] = [];
+  if (!asked.has(queryKey(reworded.query))) {
+    asked.add(queryKey(reworded.query));
+    queries.push(reworded);
+  }
+  const byName = company.sponsorNames
+    .flatMap(registerNames)
+    .map((name) => buildQuery(name, town ?? company.town))
+    .find((query) => query && !asked.has(queryKey(query)));
+  if (byName) queries.unshift({ kind: 'register_name', query: byName });
+  return queries;
 }

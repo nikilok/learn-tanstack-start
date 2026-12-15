@@ -256,7 +256,8 @@ export function secondQueries(company: SearchedCompany): SecondQuery[] {
     : { kind: 'quoted_name', query: quotedName(company.companyName) };
   const asked = new Set([queryKey(first)]);
   const queries: SecondQuery[] = [];
-  if (!asked.has(queryKey(reworded.query))) {
+  // An exact phrase is another search even where its words are the first query's.
+  if (reworded.kind === 'quoted_name' || !asked.has(queryKey(reworded.query))) {
     asked.add(queryKey(reworded.query));
     queries.push(reworded);
   }

@@ -355,6 +355,8 @@ export async function searchAgain(
       }
       if (!stored) {
         summary.unpersisted += 1;
+        // Paid for and kept nowhere, as much as a store that failed.
+        summary.creditsLost += answered.length;
         continue;
       }
       summary.banked += 1;

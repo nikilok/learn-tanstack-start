@@ -293,6 +293,21 @@ describe('secondQueries', () => {
     ]);
   });
 
+  test('a name with no legal form and no town is still asked as an exact phrase', () => {
+    // The phrase has the first query's words and is another search all the same;
+    // read as the same one, the company would be asked nothing, on every run.
+    expect(
+      secondQueries(
+        company({
+          companyName: 'ACME WIDGETS',
+          town: '',
+          sponsorNames: ['Acme Widgets'],
+          registerTowns: [],
+        }),
+      ),
+    ).toEqual([{ kind: 'quoted_name', query: '"ACME WIDGETS"' }]);
+  });
+
   test('a quote in the name cannot end the phrase early', () => {
     expect(
       secondQueries(company({ companyName: 'ACME "WIDGETS" LIMITED' }))[0]

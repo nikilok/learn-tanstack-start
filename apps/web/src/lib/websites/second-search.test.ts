@@ -617,6 +617,9 @@ describe('searchAgain', () => {
       unpersisted: 1,
       banked: 0,
       withNewSite: 0,
+      // Its one search was paid for and is kept nowhere.
+      searched: 1,
+      creditsLost: 1,
     });
     expect(h.searched).toEqual([]);
   });

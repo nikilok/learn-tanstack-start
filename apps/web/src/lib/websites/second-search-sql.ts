@@ -69,10 +69,11 @@ export function makeReadSettledEmpty(
   const shard = selection.shard ?? WHOLE_SET;
   return async (offset: number, limit: number): Promise<SecondSearchRow[]> => {
     if (selection.seed) {
-      // Neither the marker nor the rejected sites: a measurement runs before their migrations.
+      // No marker predicate, and the rejected sites read off the row as JSON, absent or not: a measurement runs before either column's migration.
       return toRows(
         await sql`
           SELECT w.company_number, w.candidates,
+            to_jsonb(w)->'rejected_sites' AS rejected_sites,
             coalesce(p.company_name, '') AS company_name,
             coalesce(nullif(p.locality, ''), p.address_line_2, '') AS town,
             p.locality, p.postal_code,

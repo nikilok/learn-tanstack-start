@@ -70,7 +70,7 @@ describe('makeReadSettledEmpty', () => {
     );
   });
 
-  test('a seeded read names neither the marker nor a slice, so it runs before the migration', async () => {
+  test('a seeded read names neither new column nor a slice, so it runs before the migrations', async () => {
     const { sql, calls } = makeFakeSql();
     await makeReadSettledEmpty(sql, {
       seed: 'second-search-sample',
@@ -78,7 +78,7 @@ describe('makeReadSettledEmpty', () => {
     })(500, 250);
     const text = flat(calls[0].text);
     expect(text).not.toContain('second_searched_at');
-    expect(text).not.toContain('rejected_sites');
+    expect(text).not.toMatch(/\bw\.rejected_sites\b/);
     expect(text).not.toContain('mod(');
     expect(text).toMatch(
       /ORDER BY md5\(w\.company_number \|\| \$1::text\), w\.company_number LIMIT \$2 OFFSET \$3 $/,
@@ -161,6 +161,23 @@ describe('makeReadSettledEmpty', () => {
     expect(flat(calls[0].text)).toContain(
       'SELECT w.company_number, w.candidates, w.rejected_sites,',
     );
+  });
+
+  test('a seeded read takes the rejected sites off the row as JSON, so a sample leaves them out wherever the column exists', async () => {
+    // Named as a column, the read would fail before the migration; left unread,
+    // a sample would count a rejected site as a new one and walk it.
+    const { sql, calls } = makeFakeSql([
+      { company_number: '03260168', rejected_sites: ['club-trust.example'] },
+      { company_number: '03260169', rejected_sites: null },
+    ]);
+    const rows = await makeReadSettledEmpty(sql, { seed: 's' })(0, 10);
+    expect(flat(calls[0].text)).toContain(
+      "to_jsonb(w)->'rejected_sites' AS rejected_sites,",
+    );
+    expect(rows.map((row) => row.rejectedSites)).toEqual([
+      ['club-trust.example'],
+      [],
+    ]);
   });
 });
 

@@ -1,0 +1,19 @@
+/* Sized by the logo inside it; the hat overlays the same box. */
+.wrap {
+  position: relative;
+}
+
+/* Hidden until season-init stamps the season; the crown rises past the box's top edge. */
+.hat {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+:global(html[data-season='christmas']) .hat {
+  display: block;
+}

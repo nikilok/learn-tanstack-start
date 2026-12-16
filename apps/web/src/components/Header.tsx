@@ -1,10 +1,10 @@
 import { Link } from '@tanstack/react-router';
 
+import ChristmasLogo from './ChristmasLogo';
 import CursorToggle from './CursorToggle';
 import DownloadButton from './DownloadButton';
 import FiltersButton from './FiltersButton';
 import HeaderTooltip from './HeaderTooltip';
-import Logo from './Logo';
 import ShareButton from './ShareButton';
 import ThemeToggle from './ThemeToggle';
 
@@ -26,7 +26,7 @@ export default function Header() {
               search={{ search: '' }}
               className="inline-flex items-center rounded-md px-3 py-1.5 no-underline transition hover:bg-(--link-bg-hover)"
             >
-              <Logo className="h-6 sm:h-8" />
+              <ChristmasLogo className="h-6 sm:h-8" />
             </Link>
           </HeaderTooltip>
         </h2>

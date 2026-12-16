@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useTitleBar } from '../hooks/useTitleBar';
 import { tooltipHover, tooltipLeave } from '../tooltip';
+import { ChristmasLogo } from './ChristmasLogo';
 import { Controls } from './Controls';
-import { Logo } from './Logo';
 import { NavControls } from './NavControls';
 import { TitlePill } from './TitlePill';
 import { WindowControls } from './WindowControls';
@@ -89,7 +89,7 @@ export function TitleBar() {
             isMac ? 'pr-3.5' : 'px-3.5'
           }`}
         >
-          <Logo className="h-7 w-auto" />
+          <ChristmasLogo className="h-7 w-auto" />
         </button>
         <NavControls
           canGoBack={canGoBack}

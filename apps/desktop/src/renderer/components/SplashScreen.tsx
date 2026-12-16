@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { Logo } from './Logo';
+import { ChristmasLogo } from './ChristmasLogo';
 
 /**
  * How long the mark would take to reach full colour if nothing interrupted it. Deliberately
@@ -87,7 +87,7 @@ export function SplashScreen() {
     <div className={`splash site-ground${leaving ? ' splash--leaving' : ''}`}>
       <div className="splash-streaks" aria-hidden="true" />
       <div className="splash-mark" ref={markRef}>
-        <Logo className="splash-logo" />
+        <ChristmasLogo className="splash-logo" />
       </div>
     </div>
   );

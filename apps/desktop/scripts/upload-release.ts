@@ -110,9 +110,70 @@ function isFeedArtifact(file: string): boolean {
   return false;
 }
 
+/** The app's `LSMinimumSystemVersion` from an XML Info.plist; throws when it has none. */
+export function plistMinimum(plist: string): string {
+  const m =
+    /<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/.exec(
+      plist,
+    );
+  if (!m) throw new Error('no LSMinimumSystemVersion in Info.plist');
+  return m[1].trim();
+}
+
+/**
+ * The Darwin version `os.release()` reports on that macOS, the scale electron-updater compares a
+ * feed's `minimumSystemVersion` against: macOS 11–15 run Darwin 20–24, and from macOS 26 the two
+ * run one apart. Only whole releases map exactly, so a floor like 13.5 throws rather than guess.
+ */
+export function darwinFloor(macos: string): string {
+  const m = /^(\d+)(?:\.0){0,2}$/.exec(macos.trim());
+  const major = m ? Number(m[1]) : Number.NaN;
+  if (!m || major < 11 || (major > 15 && major < 26)) {
+    throw new Error(`cannot map macOS ${macos} to a Darwin version`);
+  }
+  return `${major >= 26 ? major - 1 : major + 9}.0.0`;
+}
+
+/**
+ * `latest-mac.yml` with its top-level `minimumSystemVersion` set. electron-updater offers no update
+ * to a Mac below it, so a Mac too old for a new Electron keeps the build it can run instead of
+ * updating into one macOS refuses to open; electron-builder sets the floor in Info.plist only.
+ */
+export function withMinimumSystemVersion(yml: string, darwin: string): string {
+  const line = `minimumSystemVersion: '${darwin}'`;
+  const key = /^minimumSystemVersion:.*$/m;
+  return key.test(yml) ? yml.replace(key, line) : `${yml.trimEnd()}\n${line}\n`;
+}
+
+/** The Darwin floor every mac app in dist declares; exits when there is none or they disagree. */
+async function macFeedFloor(): Promise<string> {
+  const floors = new Set<string>();
+  for (const dir of await readdir(DIST)) {
+    if (!dir.startsWith('mac')) continue;
+    for (const bundle of await readdir(join(DIST, dir)).catch(() => [])) {
+      if (!bundle.endsWith('.app')) continue;
+      const plist = await readFile(
+        join(DIST, dir, bundle, 'Contents', 'Info.plist'),
+        'utf8',
+      );
+      floors.add(darwinFloor(plistMinimum(plist)));
+    }
+  }
+  if (floors.size !== 1) {
+    console.error(
+      `[upload-release] expected one macOS floor across the mac apps, found: ${[...floors].join(', ') || 'none'}`,
+    );
+    process.exit(1);
+  }
+  return [...floors][0];
+}
+
 async function main() {
   const files = await readdir(DIST);
   const assets: Asset[] = [];
+  // Read before anything is published, so a leg with no floor stops with nothing half-done.
+  const macFloor =
+    PLATFORM === 'mac' && !SKIP_FEED ? await macFeedFloor() : null;
 
   for (const file of files) {
     const { arch, format, installScope } = parse(file);
@@ -227,18 +288,27 @@ async function main() {
   }
   for (const file of files) {
     if (!isFeedArtifact(file)) continue;
-    const feedBody = await readFile(join(DIST, file));
+    const raw = await readFile(join(DIST, file));
+    const floored = macFloor !== null && file === 'latest-mac.yml';
+    const feedBody = floored
+      ? withMinimumSystemVersion(raw.toString('utf8'), macFloor)
+      : raw;
     await put(`downloads/latest/${file}`, feedBody, {
       access: 'public',
       addRandomSuffix: false,
       allowOverwrite: true,
       token: TOKEN,
     });
-    console.log(`[upload-release] feed: ${file}`);
+    console.log(
+      `[upload-release] feed: ${file}${floored ? ` (minimumSystemVersion ${macFloor})` : ''}`,
+    );
   }
 }
 
-main().catch((err) => {
-  console.error('[upload-release] failed', err);
-  process.exit(1);
-});
+// Imported by its tests, so it publishes only when run as the entry point.
+if (import.meta.main) {
+  main().catch((err) => {
+    console.error('[upload-release] failed', err);
+    process.exit(1);
+  });
+}

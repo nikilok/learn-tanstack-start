@@ -24,6 +24,7 @@ import { createBlockedOverlay } from './blocked-overlay';
 import type { BlockedOverlay } from './blocked-overlay';
 import { registerKeyboardShortcuts } from './keyboard-shortcuts';
 import { setupMenu } from './menu';
+import { copyThenConfirm } from './share';
 import { cleanTitle, desktopUserAgent } from './site';
 import { createSplash } from './splash';
 import { parseThemeMode, splashIsDark } from './theme-mode';
@@ -708,10 +709,16 @@ function registerIpc(): void {
   });
   // Share = copy the canonical URL via the main-process clipboard (no user gesture needed).
   ipcMain.on('ss:clipboard', (_event, text: string) => {
-    if (typeof text === 'string' && text) {
-      clipboard.writeText(text);
-      titleBarView?.webContents.send('titlebar:copied');
-    }
+    if (typeof text !== 'string' || !text) return;
+    void copyThenConfirm(
+      (t) => clipboard.writeText(t),
+      text,
+      () => {
+        if (titleBarView && !titleBarView.webContents.isDestroyed()) {
+          titleBarView.webContents.send('titlebar:copied');
+        }
+      },
+    );
   });
 
   // Back/forward from the title-bar arrows -> drive the site view's history.

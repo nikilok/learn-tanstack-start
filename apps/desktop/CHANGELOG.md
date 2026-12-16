@@ -8,6 +8,9 @@ here under the version's header — only edit `Unreleased` by hand. Full flow:
 
 ## Unreleased
 
+- **A newer engine underneath.** SponsorSearch now runs on Electron 45 (Chromium 156), with the last six months of browser security fixes. The version it replaces stopped receiving them in October.
+- **macOS 13 or later.** Electron 45 no longer runs on macOS 12 (Monterey), so a Mac still on Monterey keeps the version it has and is not offered this update. Every other Mac updates as usual.
+
 ## v0.5.0 — 2026-08-09
 
 - **A launch splash** — opening SponsorSearch now puts the window on screen straight away, on the same ground the app itself uses, in the theme you last chose, with the angled grid and its rainbow streaks running behind the wordmark exactly as they do on the site. The mark arrives greyed out and comes up into full colour, Union Jack and all, finishing just as the app is ready to take over. Previously nothing appeared at all until the page had finished loading, so the app felt slower to start than it was. It is all drawn inside the app, so it shows whatever the connection is doing.

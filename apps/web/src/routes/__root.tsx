@@ -36,6 +36,7 @@ import { DESKTOP_INIT_SCRIPT } from '../scripts/desktop-init';
 import { ENGAGEMENT_INIT_SCRIPT } from '../scripts/engagement-init';
 import { INSTALL_PROMPT_INIT_SCRIPT } from '../scripts/install-prompt-init';
 import { SEARCH_INIT_SCRIPT } from '../scripts/search-input-init';
+import { SEASON_INIT_SCRIPT } from '../scripts/season-init';
 import { STANDALONE_INIT_SCRIPT } from '../scripts/standalone-init';
 import { THEME_INIT_SCRIPT } from '../scripts/theme-init';
 import { APP_DESCRIPTION, APP_SHORT_NAME, APP_TITLE } from '../utils/app-meta';
@@ -166,6 +167,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <meta name="theme-color" content="#ffffff" />
         {/* oxlint-disable-next-line react/no-danger -- static theme init script, no user input */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        {/* oxlint-disable-next-line react/no-danger -- static seasonal date check, no user input */}
+        <script dangerouslySetInnerHTML={{ __html: SEASON_INIT_SCRIPT }} />
         {/* Desktop init MUST precede search init: in preview iframes it shadows
             sessionStorage, which search-input-init reads. */}
         {/* oxlint-disable-next-line react/no-danger -- static desktop-mode detection, no user input */}

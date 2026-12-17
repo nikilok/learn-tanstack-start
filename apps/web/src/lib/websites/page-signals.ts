@@ -116,6 +116,19 @@ const AGGREGATOR_HOSTS = [
   'google.com',
   'amazon.co.uk',
   'ebay.co.uk',
+  // Listing networks that give each business a subdomain.
+  'uk-restaurants.com',
+  'gotoeat.net',
+  'restaurants-info.com',
+  'hey-restaurants.com',
+  'placejoys.com',
+  'res-discover.com',
+  'nearby-res.com',
+  'eatwithnia.com',
+  'menujoys.com',
+  'locallya.com',
+  // A complaints site that does the same.
+  'pissedconsumer.com',
   // Our own company pages carry the number and postcode of every company.
   'sponsorsearch.co.uk',
 ];

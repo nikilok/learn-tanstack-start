@@ -207,6 +207,36 @@ describe('assertions use the host callers actually see, post-redirect', () => {
   });
 });
 
+describe('isAggregatorHost over listing networks that give each business a subdomain', () => {
+  // The walk took a business's generated listing on such a subdomain for its website.
+  const networks = [
+    'uk-restaurants.com',
+    'gotoeat.net',
+    'restaurants-info.com',
+    'hey-restaurants.com',
+    'placejoys.com',
+    'res-discover.com',
+    'nearby-res.com',
+    'eatwithnia.com',
+    'menujoys.com',
+    'locallya.com',
+    'pissedconsumer.com',
+  ];
+  for (const network of networks) {
+    test(`a business's subdomain of ${network} is a listing, and so is the bare domain`, () => {
+      expect(isAggregatorHost(`quillmere.${network}`)).toBe(true);
+      expect(isAggregatorHost(network)).toBe(true);
+      expect(isAggregatorHost(`www.${network}`)).toBe(true);
+    });
+
+    test(`a host that only ends in the letters of ${network} is a site of its own`, () => {
+      // No dot before the network's name: a business's own domain that ends the same way.
+      expect(isAggregatorHost(`quillmere-${network}`)).toBe(false);
+      expect(isAggregatorHost(`not${network}`)).toBe(false);
+    });
+  }
+});
+
 describe('looksChallenged', () => {
   test('catches a WAF interstitial behind a 200', () => {
     expect(

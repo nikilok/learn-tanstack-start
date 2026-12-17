@@ -79,6 +79,9 @@ describe('isPlatformPage', () => {
     const none = new Set<string>();
     expect(isDiscoveryAggregator('quillmereukltd.the7.co.uk', none)).toBe(true);
     expect(isDiscoveryAggregator('quillmere.wheree.com', none)).toBe(true);
+    expect(isDiscoveryAggregator('quillmereukltd.the7.co.uk.', none)).toBe(
+      true,
+    );
     // A listed directory, which the sweep reads too, not a platform's page.
     expect(isPlatformPage('quillmereukltd.the7.co.uk')).toBe(false);
   });

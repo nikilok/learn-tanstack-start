@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-// Upright shapes in LogoMark's 130×130 space; the group tilts them onto the lens (60,60 r38).
+// Upright shapes in the lens mark's 130×130 space; the group tilts them onto the lens (60,60 r38).
 const CROWN =
   'M33,34 C35,19 38,9 42,1 C34,0 24,3 16,9 C20,-5 33,-17 52,-20 C72,-23 85,-8 87,8 C89,18 88,27 87,34Z';
 const FLOP = 'M42,1 C34,0 24,3 16,9 C20,-5 33,-17 52,-20 C49,-13 45,-6 42,1Z';
@@ -20,9 +20,10 @@ const POM =
 const TILT = -20;
 
 /**
- * A Santa hat for the lens mark, drawn in `LogoMark`'s 130×130 space: a red crown flopping
- * left, a white fur brim sloped across the top of the lens, and a pom-pom hanging beside the
- * frame. Gradient and clip ids are per instance, as in `LogoMark`.
+ * A Santa hat for the lens mark, drawn in its 130×130 space (the logo's `translate(30, 10)`
+ * group): a red crown flopping left, a white fur brim sloped across the top of the lens, and a
+ * pom-pom hanging beside the frame. Ids are per instance. The web and desktop copies of this
+ * file are one drawing: apps/desktop's SantaHat test keeps them byte-identical.
  */
 export default function SantaHat() {
   const p = `hat${useId().replace(/[^a-zA-Z0-9]/g, '')}`;

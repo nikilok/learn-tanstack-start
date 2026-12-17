@@ -221,6 +221,13 @@ describe('isAggregatorHost over listing networks that give each business a subdo
     'menujoys.com',
     'locallya.com',
     'pissedconsumer.com',
+    'wheree.com',
+    'opendi.co.uk',
+    'open-closed.co.uk',
+    'maptons.com',
+    'hotels-of-london.com',
+    'restaurants-us.com',
+    'the7.co.uk',
   ];
   for (const network of networks) {
     test(`a business's subdomain of ${network} is a listing, and so is the bare domain`, () => {

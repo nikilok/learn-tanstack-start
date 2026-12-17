@@ -129,6 +129,14 @@ const AGGREGATOR_HOSTS = [
   'locallya.com',
   // A complaints site that does the same.
   'pissedconsumer.com',
+  // Directories that give each business a subdomain.
+  'wheree.com',
+  'opendi.co.uk',
+  'open-closed.co.uk',
+  'maptons.com',
+  'hotels-of-london.com',
+  'restaurants-us.com',
+  'the7.co.uk',
   // Our own company pages carry the number and postcode of every company.
   'sponsorsearch.co.uk',
 ];

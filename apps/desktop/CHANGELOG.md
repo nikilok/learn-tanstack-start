@@ -8,6 +8,8 @@ here under the version's header — only edit `Unreleased` by hand. Full flow:
 
 ## Unreleased
 
+## v1.0.0 — 2026-12-17
+
 - **A newer engine underneath.** SponsorSearch now runs on Electron 45 (Chromium 156), with the last six months of browser security fixes. The version it replaces stopped receiving them in October.
 - **macOS 13 or later.** Electron 45 no longer runs on macOS 12 (Monterey), so a Mac still on Monterey keeps the version it has and is not offered this update. Every other Mac updates as usual.
 - **A Santa hat for the season.** From 1 December to 5 January, by your own clock, the SponsorSearch logo in the title bar and on the launch screen wears a Santa hat, as it does on the website. It comes off by itself after Twelfth Night, with no restart needed.

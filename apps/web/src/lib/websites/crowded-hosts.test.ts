@@ -86,6 +86,25 @@ describe('isPlatformPage', () => {
     expect(isPlatformPage('quillmereukltd.the7.co.uk')).toBe(false);
   });
 
+  test("a venue's booking page or voucher shop on a platform is never its own site", () => {
+    // A walk proved a venue's booking page and another's voucher shop as their websites.
+    expect(isPlatformPage('quillmere.bookinglive.com')).toBe(true);
+    expect(isPlatformPage('quillmere.vdit.co.uk')).toBe(true);
+    expect(isPlatformPage('quillmere.giftpro.co.uk')).toBe(true);
+    expect(isPlatformPage('quillmere.wearegifted.co.uk')).toBe(true);
+    // A venue's own vouchers subdomain is its own site.
+    expect(isPlatformPage('vouchers.quillmere.co.uk')).toBe(false);
+  });
+
+  test("a working copy of a site on a host's or an agency's address is never the site", () => {
+    // A walk proved a firm's company number on a working copy of its site.
+    expect(isPlatformPage('abc.xyz.temporary.site')).toBe(true);
+    expect(isPlatformPage('quillmere.basispointdev.com')).toBe(true);
+    expect(
+      isDiscoveryAggregator('quillmere.basispointdev.com', new Set()),
+    ).toBe(true);
+  });
+
   test("a pharmacy's page on its prescriptions app is never its own site", () => {
     // A walk-3 wave picked a pharmacy's page hosted by such an app.
     expect(isPlatformPage('quillmerepharmacy.healthera.co.uk')).toBe(true);

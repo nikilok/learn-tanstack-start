@@ -8,7 +8,7 @@ import { isAggregatorExempt, isAggregatorHost } from './page-signals';
 /** Companies a host must appear for to count as a directory; 99.9% of proven own sites appear for fewer. */
 export const CROWDED_HOST_COMPANIES = 50;
 
-/** Platforms that give each business a subdomain of their own: site builders and hosts, a donation platform, booking pages, a prescriptions app, careers platforms. Never schools', the NHS's or universities' shared domains, whose subdomains are their own sites. */
+/** Platforms that give each business a subdomain of their own: site builders and hosts, working copies, a donation platform, booking pages, voucher shops, a prescriptions app, careers platforms. Never schools', the NHS's or universities' shared domains, whose subdomains are their own sites. */
 export const PLATFORM_DOMAINS = [
   // Site builders and hosts.
   'wordpress.com',
@@ -40,12 +40,20 @@ export const PLATFORM_DOMAINS = [
   'substack.com',
   'fandom.com',
   'bandcamp.com',
+  // Working copies of a site: a host's temporary addresses, an agency's.
+  'temporary.site',
+  'basispointdev.com',
   // A donation platform.
   'raiselysite.com',
   // Booking pages.
   'setmore.com',
   'janeapp.co.uk',
   'mytreatwell.co.uk',
+  'bookinglive.com',
+  'vdit.co.uk',
+  // Voucher shops.
+  'giftpro.co.uk',
+  'wearegifted.co.uk',
   // A prescriptions app, which hosts each pharmacy's page.
   'healthera.co.uk',
   // Careers platforms, which host a business's jobs pages.

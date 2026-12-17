@@ -22,6 +22,8 @@
  * rather than the company and were never part of that problem.
  */
 
+import { siteOf } from './normalise-url';
+
 /**
  * Directory and profile hosts. A row pointing at one of these is a listing,
  * not the company's website, however accurate the listing may be.
@@ -129,6 +131,14 @@ const AGGREGATOR_HOSTS = [
   'locallya.com',
   // A complaints site that does the same.
   'pissedconsumer.com',
+  // Directories that give each business a subdomain.
+  'wheree.com',
+  'opendi.co.uk',
+  'open-closed.co.uk',
+  'maptons.com',
+  'hotels-of-london.com',
+  'restaurants-us.com',
+  'the7.co.uk',
   // Our own company pages carry the number and postcode of every company.
   'sponsorsearch.co.uk',
 ];
@@ -138,7 +148,7 @@ const AGGREGATOR_EXEMPT_HOSTS = ['sites.google.com'];
 
 /** Whether a host is a company's own site even inside a listed or crowded domain. */
 export function isAggregatorExempt(host: string): boolean {
-  const clean = host.toLowerCase().replace(/^www\./, '');
+  const clean = siteOf(host);
   return AGGREGATOR_EXEMPT_HOSTS.some(
     (exempt) => clean === exempt || clean.endsWith(`.${exempt}`),
   );
@@ -147,7 +157,7 @@ export function isAggregatorExempt(host: string): boolean {
 /** Whether a host is a directory rather than a company's own site. */
 export function isAggregatorHost(host: string): boolean {
   if (isAggregatorExempt(host)) return false;
-  const clean = host.toLowerCase().replace(/^www\./, '');
+  const clean = siteOf(host);
   return AGGREGATOR_HOSTS.some(
     (aggregator) => clean === aggregator || clean.endsWith(`.${aggregator}`),
   );

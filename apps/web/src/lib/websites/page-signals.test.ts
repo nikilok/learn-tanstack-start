@@ -198,6 +198,16 @@ describe('assertions use the host callers actually see, post-redirect', () => {
     expect(isAggregatorHost('sites.google.com')).toBe(false);
   });
 
+  test('a host written with a trailing dot is the same host', () => {
+    // A URL with a dot after its domain parses to a host that keeps the dot.
+    const dotted = new URL('https://quillmereukltd.the7.co.uk./').hostname;
+    expect(dotted).toBe('quillmereukltd.the7.co.uk.');
+    expect(isAggregatorHost(dotted)).toBe(true);
+    expect(isAggregatorHost('WWW.Endole.co.uk.')).toBe(true);
+    expect(isAggregatorHost('sites.google.com.')).toBe(false);
+    expect(isAggregatorHost('quillmere.co.uk.')).toBe(false);
+  });
+
   test('subdomains of a listed host need no entry of their own', () => {
     // The claim that justified deleting four entries. Asserted on a host that
     // has no entry of its own, so re-adding one would not change the result.
@@ -221,6 +231,13 @@ describe('isAggregatorHost over listing networks that give each business a subdo
     'menujoys.com',
     'locallya.com',
     'pissedconsumer.com',
+    'wheree.com',
+    'opendi.co.uk',
+    'open-closed.co.uk',
+    'maptons.com',
+    'hotels-of-london.com',
+    'restaurants-us.com',
+    'the7.co.uk',
   ];
   for (const network of networks) {
     test(`a business's subdomain of ${network} is a listing, and so is the bare domain`, () => {

@@ -57,7 +57,6 @@ describe('isPlatformPage', () => {
     // scripts ran; the study labels platform-hosted pages listings.
     expect(isPlatformPage('quillmere-trust.raiselysite.com')).toBe(true);
     expect(isPlatformPage('www.quillmere.wixsite.com')).toBe(true);
-    expect(isPlatformPage('quillmere.wheree.com')).toBe(true);
     expect(isDiscoveryAggregator('quillmere.myshopify.com', new Set())).toBe(
       true,
     );
@@ -77,7 +76,14 @@ describe('isPlatformPage', () => {
 
   test("a business's listing on a subdomain directory is never its own site", () => {
     // A walk-3 wave picked a firm's listing on such a directory over its own site.
-    expect(isPlatformPage('quillmereukltd.the7.co.uk')).toBe(true);
+    const none = new Set<string>();
+    expect(isDiscoveryAggregator('quillmereukltd.the7.co.uk', none)).toBe(true);
+    expect(isDiscoveryAggregator('quillmere.wheree.com', none)).toBe(true);
+    expect(isDiscoveryAggregator('quillmereukltd.the7.co.uk.', none)).toBe(
+      true,
+    );
+    // A listed directory, which the sweep reads too, not a platform's page.
+    expect(isPlatformPage('quillmereukltd.the7.co.uk')).toBe(false);
   });
 
   test("a pharmacy's page on its prescriptions app is never its own site", () => {

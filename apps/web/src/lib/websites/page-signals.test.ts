@@ -230,6 +230,7 @@ describe('isAggregatorHost over listing networks that give each business a subdo
     'eatwithnia.com',
     'menujoys.com',
     'locallya.com',
+    'has.restaurant',
     'pissedconsumer.com',
     'wheree.com',
     'opendi.co.uk',

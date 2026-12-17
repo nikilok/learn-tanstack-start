@@ -129,6 +129,7 @@ const AGGREGATOR_HOSTS = [
   'eatwithnia.com',
   'menujoys.com',
   'locallya.com',
+  'has.restaurant',
   // A complaints site that does the same.
   'pissedconsumer.com',
   // Directories that give each business a subdomain.

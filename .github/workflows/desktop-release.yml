@@ -149,11 +149,12 @@ jobs:
         run: |
           set -euo pipefail
           # OS fan-out — applies to BOTH modes; booleans render as true/false → --argjson.
+          # Mac on macos-15: electron-builder <26.16.1 (pinned by every tag to date) cannot set up its signing keychain on macOS 26, now macos-latest.
           matrix=$(jq -cn \
             --argjson mac "$BUILD_MAC" \
             --argjson win "$BUILD_WIN" \
             --argjson linux "$BUILD_LINUX" \
-            '[ if $mac   then {os:"macos-latest",platform:"mac"}    else empty end,
+            '[ if $mac   then {os:"macos-15",platform:"mac"}        else empty end,
                if $win   then {os:"windows-latest",platform:"win"}  else empty end,
                if $linux then {os:"ubuntu-latest",platform:"linux"} else empty end ]')
           if [ "$(printf '%s' "$matrix" | jq 'length')" -eq 0 ]; then

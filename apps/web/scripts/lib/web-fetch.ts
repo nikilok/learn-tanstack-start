@@ -22,6 +22,7 @@ import {
   type RobotsRules,
   urlVariants,
 } from '../../src/lib/websites/fetch-policy.ts';
+import { siteAt } from '../../src/lib/websites/normalise-url.ts';
 import { looksChallenged } from '../../src/lib/websites/page-signals.ts';
 import {
   accepts,
@@ -453,11 +454,14 @@ export async function fetchPage(url: string): Promise<PageFetch> {
       }
 
       if (!res.ok) {
+        // Only the site asked for can challenge for it: a forward to another site is not this one answering.
+        const own = siteAt(current.href) === siteAt(url);
+        if (!own) await res.body?.cancel();
         return {
           ok: false,
           reason: 'http_error',
           status: res.status,
-          ...((await isChallenge(res)) && { challenged: true as const }),
+          ...(own && (await isChallenge(res)) && { challenged: true as const }),
         };
       }
       const type = res.headers.get('content-type') ?? '';

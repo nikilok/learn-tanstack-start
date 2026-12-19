@@ -225,9 +225,15 @@ function declinedOurCrawler(
 /** Days a proof stands while its site answers our crawler with a challenge, counted from the last pass that verified the row. */
 export const PROOF_STANDS_DAYS = 365;
 
+/** Statuses a bot challenge or a security block is sent with: a page that is gone says so with another. */
+const CHALLENGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 429, 503]);
+
 /** The fields of a row the earlier-proof rule reads. */
 export type ProvedSite = {
+  url: string;
   evidence: WebsiteEvidence;
+  /** The page the row's proof was read on; null when none is recorded. */
+  evidenceUrl: string | null;
   /** Days since a pass last read the site and found the row verified; null when none has. */
   verifiedDaysAgo?: number | null;
 };
@@ -236,6 +242,8 @@ export type ProvedSite = {
  * Whether a row may stand on its earlier proof through a pass that read
  * nothing: its site answered with a challenge and a pass verified it within
  * PROOF_STANDS_DAYS. Never a bare `registry` row: nothing was read on its site.
+ * Nor a row with no proof page on the site it lists: a row moved to another
+ * address loses its proof page, so the proof was read somewhere else.
  */
 export function standsOnEarlierProof(
   row: ProvedSite,
@@ -244,8 +252,15 @@ export function standsOnEarlierProof(
   if (failure.reason !== 'http_error' || failure.challenged !== true) {
     return false;
   }
+  if (failure.status === undefined || !CHALLENGE_STATUSES.has(failure.status)) {
+    return false;
+  }
   if (row.evidence === 'registry') return false;
   if (statusForEvidence(row.evidence) !== 'verified') return false;
+  const site = siteAt(row.url);
+  if (site === null || !row.evidenceUrl || siteAt(row.evidenceUrl) !== site) {
+    return false;
+  }
   const days = row.verifiedDaysAgo;
   return (
     typeof days === 'number' &&
@@ -413,7 +428,12 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     const challenged = input.outcome.challenged === true;
     if (
       standsOnEarlierProof(
-        { evidence: input.evidence, verifiedDaysAgo: input.verifiedDaysAgo },
+        {
+          url: input.storedUrl,
+          evidence: input.evidence,
+          evidenceUrl: input.proofPage ?? null,
+          verifiedDaysAgo: input.verifiedDaysAgo,
+        },
         { reason, status, challenged },
       )
     ) {

@@ -686,6 +686,30 @@ describe('a reply that is not the page', () => {
     },
   );
 
+  test('is the site’s own only: a forward to another site that challenges there is a plain refusal', async () => {
+    network(
+      {
+        'https://three.example/': moved('https://two.example/'),
+        'https://two.example/': page(challengePage, 403),
+        'https://one.example/': moved('https://www.one.example/'),
+        'https://www.one.example/': page(challengePage, 403),
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://three.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+    });
+    // The other form of its own host is the same site.
+    expect(await fetchPage('https://one.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+      challenged: true,
+    });
+  });
+
   test('is not when it names none: a bare refusal, a missing page, a server error', async () => {
     network(
       {

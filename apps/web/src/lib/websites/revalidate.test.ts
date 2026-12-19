@@ -931,6 +931,7 @@ describe('a site that answers our crawler with a challenge', () => {
       status: 'verified',
       outcome: challenge,
       verifiedDaysAgo: 60,
+      proofPage: `${home}/terms`,
       ...over,
     });
 
@@ -977,8 +978,6 @@ describe('a site that answers our crawler with a challenge', () => {
     'registry_confirmed',
     'name_and_place',
     'postcode_on_page',
-    'reviewed',
-    'assessed',
   ] as const)('a %s row stands on its proof', (evidence) => {
     expect(revalidate(proved({ evidence }))).toMatchObject({
       status: 'verified',
@@ -993,13 +992,45 @@ describe('a site that answers our crawler with a challenge', () => {
     expect(r.earlierProof).toBeUndefined();
   });
 
-  test.each([403, 429, 503])(
-    'the status the challenge came with does not matter: %i',
+  test.each([401, 403, 429, 503])(
+    'a challenge comes with a status that refuses or defers: %i',
     (status) => {
       const r = revalidate(proved({ outcome: { ...challenge, status } }));
       expect(r.earlierProof).toBe('kept');
     },
   );
+
+  test.each([404, 410, 409, 418, 451, 500, 502, undefined])(
+    'a page that is gone or broken is no challenge, whatever its text says: %p',
+    (status) => {
+      const r = revalidate(proved({ outcome: { ...challenge, status } }));
+      expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+      expect(r.earlierProof).toBeUndefined();
+    },
+  );
+
+  // A row moved to another address loses its proof page; a site chosen with no proof never had one.
+  test.each([
+    null,
+    undefined,
+    '',
+    'https://elsewhere.example/terms',
+    'not a url',
+  ])(
+    'a row with no proof page on the site it lists stands on nothing: %p',
+    (proofPage) => {
+      for (const evidence of ['crn_on_page', 'reviewed', 'assessed'] as const) {
+        const r = revalidate(proved({ evidence, proofPage }));
+        expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+        expect(r.earlierProof).toBeUndefined();
+      }
+    },
+  );
+
+  test('the proof page counts on either form of the site’s host', () => {
+    const r = revalidate(proved({ proofPage: 'http://example.co.uk/terms' }));
+    expect(r.earlierProof).toBe('kept');
+  });
 
   test('a refusal that names no challenge still fails: an emptied host sends the same', () => {
     for (const challenged of [false, undefined]) {
@@ -1022,6 +1053,11 @@ describe('a site that answers our crawler with a challenge', () => {
       proved({ outcome: { ok: false, reason, challenged: true } }),
     );
     expect(r.status).toBe('unreachable');
+    // Nor with a status a challenge comes with.
+    const withStatus = revalidate(
+      proved({ outcome: { ok: false, reason, status: 403, challenged: true } }),
+    );
+    expect(withStatus.status).toBe('unreachable');
   });
 
   test('the proof stands for PROOF_STANDS_DAYS and not a day longer, so nothing is immortal', () => {
@@ -1103,6 +1139,7 @@ describe('an operator’s pass that puts challenged rows back', () => {
       failureCount: 4,
       outcome: challenge,
       verifiedDaysAgo: 75,
+      proofPage: 'https://www.example.co.uk/contact',
       relistChallenged: true,
       ...over,
     });
@@ -1146,6 +1183,10 @@ describe('an operator’s pass that puts challenged rows back', () => {
       revalidate(takenOff({ verifiedDaysAgo: PROOF_STANDS_DAYS + 1 })).status,
     ).toBe('dead');
     expect(revalidate(takenOff({ verifiedDaysAgo: null })).status).toBe('dead');
+    expect(revalidate(takenOff({ proofPage: null })).status).toBe('dead');
+    expect(
+      revalidate(takenOff({ outcome: { ...challenge, status: 404 } })).status,
+    ).toBe('dead');
   });
 
   test('never a bare registry row, nor a tier that does not land verified', () => {
@@ -1174,7 +1215,12 @@ describe('an operator’s pass that puts challenged rows back', () => {
 });
 
 describe('standsOnEarlierProof', () => {
-  const row = { evidence: 'crn_on_page' as const, verifiedDaysAgo: 30 };
+  const row = {
+    url: 'https://www.example.co.uk',
+    evidence: 'crn_on_page' as const,
+    evidenceUrl: 'https://www.example.co.uk/terms',
+    verifiedDaysAgo: 30,
+  };
   const challenge = {
     reason: 'http_error' as const,
     status: 403,
@@ -1192,6 +1238,24 @@ describe('standsOnEarlierProof', () => {
     expect(
       standsOnEarlierProof(row, { reason: 'timeout', challenged: true }),
     ).toBe(false);
+    expect(standsOnEarlierProof(row, { ...challenge, status: 404 })).toBe(
+      false,
+    );
+  });
+
+  test('nor a row whose proof was not read on the site it lists', () => {
+    expect(standsOnEarlierProof({ ...row, evidenceUrl: null }, challenge)).toBe(
+      false,
+    );
+    expect(
+      standsOnEarlierProof(
+        { ...row, evidenceUrl: 'https://elsewhere.example/terms' },
+        challenge,
+      ),
+    ).toBe(false);
+    expect(standsOnEarlierProof({ ...row, url: 'not a url' }, challenge)).toBe(
+      false,
+    );
   });
 
   test('the day the proof was read counts, to the limit', () => {

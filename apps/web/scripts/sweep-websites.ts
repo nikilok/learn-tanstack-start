@@ -22,8 +22,10 @@
  * `--status=unreachable` or `--status=dead` takes only rows an earlier pass
  * left in that status, oldest-checked first. `--address-delay` is the least
  * time, in milliseconds, between two requests to one hosting address, shared
- * by every walk on this machine (default 1000). An argument the script does
- * not know stops the run.
+ * by every walk on this machine (default 1000). `--relist-challenged` is an
+ * operator's pass: a row an earlier pass took off is put back when its site
+ * answers with a challenge and its proof still stands; no scheduled run passes
+ * it. An argument the script does not know stops the run.
  *
  * Env: POSTGRES_URL. WEBSITE_SWEEP_DELAY_MS overrides the pacing.
  * COMPANIES_HOUSE_SEED_API_KEY lets a `name_and_place` row's officer be re-read.
@@ -103,7 +105,7 @@ console.log(
   `Website revalidation sweep — db ${dbFingerprint(process.env.POSTGRES_URL)}${dryRun ? ' (DRY RUN)' : ''}`,
 );
 console.log(
-  `  max-rows: ${maxRows}  delay: ${delayMs}ms  address-delay: ${addressDelayMs}ms${statusArg ? `  status: ${statusArg}` : ''}`,
+  `  max-rows: ${maxRows}  delay: ${delayMs}ms  address-delay: ${addressDelayMs}ms${statusArg ? `  status: ${statusArg}` : ''}${parsed.relistChallenged ? '  relist-challenged' : ''}`,
 );
 if (!chKey) console.log('  officer re-check: off, no Companies House key');
 let renderer: Renderer | null = null;
@@ -133,6 +135,7 @@ const summary = await sweepWebsites(
     // crawl produces. Nothing infers this from the environment — the workflow
     // never passes --verbose, so CI cannot turn it on by accident.
     logRows: verbose,
+    relistChallenged: parsed.relistChallenged,
   },
   makeSweepDeps(
     sql,
@@ -186,6 +189,9 @@ console.log(`  updated             : ${summary.updated}`);
 console.log(`  lock_missed         : ${summary.lockMissed}`);
 console.log(`  left_unread         : ${summary.leftUnread}`);
 console.log(`  kept_on_proof_page  : ${summary.keptOnProofPage}`);
+console.log(`  challenged          : ${summary.challenged}`);
+console.log(`  kept_earlier_proof  : ${summary.keptOnEarlierProof}`);
+console.log(`  relisted            : ${summary.relisted}`);
 console.log(`  addresses_paused    : ${gate.paused()}`);
 console.log(`  errored             : ${summary.errored}`);
 console.log(`  systemic_abort      : ${summary.systemicAbort}`);

@@ -21,6 +21,13 @@ type Db = Pick<ReturnType<typeof createClient>, 'execute'>;
 /** Which rows a pass takes: unset, every row by age; set, only rows an earlier pass left in that status. */
 export type SweepSelection = { status?: 'unreachable' | 'dead' };
 
+/** A count of days as the driver returned it: null for no date, or for anything that is not a number. */
+function daysOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const days = Number(value);
+  return Number.isFinite(days) ? days : null;
+}
+
 /**
  * One bounded slice, oldest-checked first.
  *
@@ -50,6 +57,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         (w.checked_at IS NOT NULL
           AND w.status NOT IN ('pending', 'unreachable', 'dead')) AS ever_checked,
         (w.url_pinned_at IS NOT NULL) AS pinned,
+        (EXTRACT(EPOCH FROM (now() - w.verified_at)) / 86400)::float8 AS verified_days,
         p.postal_code,
         coalesce(p.company_name, '') AS company_name,
         p.locality,
@@ -78,6 +86,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
       registerTowns: sponsorTownsOf(r),
       locality: (r.locality as string | null) ?? null,
       pinned: r.pinned === true,
+      verifiedDaysAgo: daysOrNull(r.verified_days),
     }));
   };
 }

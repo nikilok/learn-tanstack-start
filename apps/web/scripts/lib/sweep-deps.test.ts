@@ -91,6 +91,34 @@ describe('makeSweepDeps', () => {
     ).toBe(heldRequests);
   });
 
+  test('a challenge the fetcher read reaches the sweep, and a plain refusal is not one', async () => {
+    const refusing = (challenged?: true) =>
+      makeSweepDeps(sql, () => {}, undefined, {
+        visit: () => ({
+          render: async (url) => ({
+            ok: false as const,
+            reason: 'http_error' as const,
+            status: 403,
+            ...(challenged && { challenged }),
+            attempts: 1,
+            attemptedUrl: url,
+          }),
+          close: async () => {},
+        }),
+      });
+    expect(await refusing(true).renderPage?.('https://qmx.co.uk/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      attemptedUrl: 'https://qmx.co.uk/',
+      status: 403,
+      challenged: true,
+    });
+    expect(await refusing().renderPage?.('https://qmx.co.uk/')).toMatchObject({
+      status: 403,
+      challenged: false,
+    });
+  });
+
   test('the postcode check matches the registered office', () => {
     expect(
       deps.hasPostcode('<p>Unit 4, Winchester SO22 5AZ</p>', 'SO22 5AZ'),

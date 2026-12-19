@@ -237,7 +237,7 @@ function reviewedArm(): SQL {
 /** Which switchable arms a gate carries; each defaults to its switch. */
 export type GateOptions = { assessed?: boolean; reviewed?: boolean };
 
-/** A sweep confirmed the row live within NAMED_HOST_LIVE_DAYS. */
+/** A sweep checked the row within NAMED_HOST_LIVE_DAYS: read it live, or left it standing on its earlier proof (revalidate.ts). */
 function confirmedRecently(): SQL {
   return gte(
     companyWebsites.checkedAt,
@@ -256,8 +256,9 @@ function confirmedRecently(): SQL {
  * impossibility over an agreement test).
  *
  * All four conditions carry weight. `verified` says the row survived
- * discovery; `checked_at` says a sweep actually fetched the URL, which status
- * alone does not imply; the evidence filter says the company identified
+ * discovery; `checked_at` says a sweep fetched the URL, or met a challenge
+ * there while its proof stood, which status alone does not imply; the
+ * evidence filter says the company identified
  * itself, by a publishable tier, by a postcode few mapped companies share, by
  * its name and place, or by a postcode on a recently confirmed site whose host
  * names it; and `url`
@@ -305,7 +306,7 @@ export function publishableWebsiteGate({
  * notch wider than the render gate.
  *
  * The revalidation sweep flips a `verified` row to `unreachable` after a
- * SINGLE failed fetch (revalidate.ts: "ONE failure path, no exemptions"), and
+ * SINGLE failed fetch (revalidate.ts: "ONE failure path"), and
  * schema.ts documents that state as transient — "returns to `verified` on the
  * next pass that answers". The render gate correctly stops showing the link
  * during that blip. But the profiles corpus must NOT archive-and-delete a

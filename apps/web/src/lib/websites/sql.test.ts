@@ -65,6 +65,46 @@ describe('makeSelectRows: an address the owner pinned', () => {
   });
 });
 
+describe('makeSelectRows: how long ago a pass verified the row', () => {
+  test('reads the days since, which the earlier-proof rule asks for', async () => {
+    const { sql, calls } = makeFakeSql([
+      {
+        company_number: '09990117',
+        url: 'https://a.example',
+        verified_days: 61.5,
+      },
+      {
+        company_number: '09990118',
+        url: 'https://b.example',
+        verified_days: '12.25',
+      },
+      {
+        company_number: '09990119',
+        url: 'https://c.example',
+        verified_days: null,
+      },
+      { company_number: '09990120', url: 'https://d.example' },
+      {
+        company_number: '09990121',
+        url: 'https://e.example',
+        verified_days: 'soon',
+      },
+    ]);
+    const rows = await makeSelectRows(sql)(10);
+    expect(calls[0].text.replace(/\s+/g, ' ')).toContain(
+      '(EXTRACT(EPOCH FROM (now() - w.verified_at)) / 86400)::float8 AS verified_days,',
+    );
+    // No date, or anything that is not a number, is no dated proof.
+    expect(rows.map((r) => r.verifiedDaysAgo)).toEqual([
+      61.5,
+      12.25,
+      null,
+      null,
+      null,
+    ]);
+  });
+});
+
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 

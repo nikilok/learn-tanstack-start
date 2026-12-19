@@ -14,6 +14,7 @@
 
 import { lookup } from 'node:dns/promises';
 
+import { visibleText } from '../../src/lib/websites/extract.ts';
 import {
   isAllowedByRobots,
   isPrivateAddress,
@@ -21,6 +22,7 @@ import {
   type RobotsRules,
   urlVariants,
 } from '../../src/lib/websites/fetch-policy.ts';
+import { looksChallenged } from '../../src/lib/websites/page-signals.ts';
 import {
   accepts,
   asAsked,
@@ -54,6 +56,8 @@ const MAX_REDIRECTS = 5;
 const ROBOTS_REDIRECTS = 3;
 /** Gap between variant attempts against the same host. */
 const VARIANT_DELAY_MS = 400;
+/** How much of a reply that is not the page is read to see whether it is a challenge. */
+const REFUSAL_HEAD_BYTES = 16_384;
 
 export type FetchFailure =
   | 'http_error'
@@ -69,7 +73,13 @@ export type FetchFailure =
 
 export type PageFetch =
   | { ok: true; url: string; status: number; html: string }
-  | { ok: false; reason: FetchFailure; status?: number };
+  | {
+      ok: false;
+      reason: FetchFailure;
+      status?: number;
+      /** The reply was a bot challenge or a security service's block, not the page. */
+      challenged?: true;
+    };
 
 /** What the fetcher resolves, dials and requests with, and the gate its requests wait at. */
 export type FetchIo = {
@@ -315,7 +325,10 @@ async function resolveHost(hostname: string): Promise<Resolution> {
  * mid-stream read error. What we came for is a disclosure footer, and the first
  * 2MB is far more likely to contain it than nothing is.
  */
-async function readCapped(res: Response): Promise<string> {
+async function readCapped(
+  res: Response,
+  maxBytes = MAX_BYTES,
+): Promise<string> {
   const reader = res.body?.getReader();
   if (!reader) return '';
   const chunks: Uint8Array[] = [];
@@ -327,7 +340,7 @@ async function readCapped(res: Response): Promise<string> {
       if (!value) continue;
       chunks.push(value);
       total += value.byteLength;
-      if (total >= MAX_BYTES) {
+      if (total >= maxBytes) {
         await reader.cancel();
         break;
       }
@@ -342,6 +355,18 @@ async function readCapped(res: Response): Promise<string> {
     offset += chunk.byteLength;
   }
   return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+}
+
+/** Whether a reply that is not the page is a bot challenge or a security service's block: read off the head of its body, as looksChallenged reads a page. */
+async function isChallenge(res: Response): Promise<boolean> {
+  const type = res.headers.get('content-type') ?? '';
+  if (type && !/html|xml|text\/plain/i.test(type)) {
+    await res.body?.cancel();
+    return false;
+  }
+  return looksChallenged(
+    visibleText(await readCapped(res, REFUSAL_HEAD_BYTES)),
+  );
 }
 
 /** The guards a page must pass before we may request it, for a caller that fetches some other way: null when it may be fetched. */
@@ -428,8 +453,12 @@ export async function fetchPage(url: string): Promise<PageFetch> {
       }
 
       if (!res.ok) {
-        await res.body?.cancel();
-        return { ok: false, reason: 'http_error', status: res.status };
+        return {
+          ok: false,
+          reason: 'http_error',
+          status: res.status,
+          ...((await isChallenge(res)) && { challenged: true as const }),
+        };
       }
       const type = res.headers.get('content-type') ?? '';
       if (type && !/html|xml|text\/plain/i.test(type)) {

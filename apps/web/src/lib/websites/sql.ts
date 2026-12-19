@@ -139,6 +139,11 @@ export function makeApplyResult(sql: Sql) {
         AND url = ${row.url}
         AND evidence = ${row.evidence}
         AND confidence IS NOT DISTINCT FROM ${row.confidence}::numeric
+        -- And on the rest of what the decision read: a row another pass or an owner's edit has since moved is left alone.
+        AND status = ${row.status}
+        AND failure_count = ${row.failureCount}
+        AND evidence_url IS NOT DISTINCT FROM ${row.evidenceUrl}::text
+        AND (url_pinned_at IS NOT NULL) = ${row.pinned}::boolean
       RETURNING company_number
     `;
     return updated.length > 0;

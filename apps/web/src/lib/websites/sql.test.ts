@@ -5,9 +5,11 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 
 import { makeFakeSql } from './fake-sql';
 import { publishableWebsiteGate } from './publishable';
+import { revalidate } from './revalidate';
 import { sponsorNamesColumnFor, SPONSOR_NAMES_KEY } from './sponsor-names';
 import { SPONSOR_TOWNS_KEY, sponsorTownsColumnFor } from './sponsor-towns';
-import { makeCoverage, makeSelectRows } from './sql';
+import { makeApplyResult, makeCoverage, makeSelectRows } from './sql';
+import type { SweepRow } from './sweep';
 
 const dialect = new PgDialect();
 
@@ -123,6 +125,108 @@ describe('makeSelectRows: one status', () => {
       await makeSelectRows(sql, { status })(25);
       expect(calls[0].params).toEqual([status, status, 25]);
     }
+  });
+});
+
+// Two passes can hold one row at once: an operator's run beside a scheduled one.
+describe('makeApplyResult: the lock', () => {
+  /** The statement with its comments dropped and its whitespace flattened. */
+  const flat = (text: string) =>
+    text.replace(/--.*$/gm, '').replace(/\s+/g, ' ').trim();
+
+  const row = (over: Partial<SweepRow> = {}): SweepRow => ({
+    companyNumber: '09990117',
+    url: 'https://a.example',
+    status: 'unreachable',
+    evidence: 'postcode_on_page',
+    failureCount: 1,
+    postcode: null,
+    everChecked: true,
+    evidenceUrl: 'https://a.example/contact',
+    confidence: '0.850',
+    companyName: '',
+    sponsorNames: [],
+    registerTowns: [],
+    locality: null,
+    pinned: false,
+    verifiedDaysAgo: 40,
+    ...over,
+  });
+
+  /** A read that answers on another form of the address and finds the number: every value it writes differs from the one read. */
+  const foundAfresh = (read: SweepRow) =>
+    revalidate({
+      storedUrl: read.url,
+      evidence: read.evidence,
+      status: read.status,
+      failureCount: read.failureCount,
+      attemptedUrl: 'https://www.a.example',
+      outcome: { ok: true },
+      crnFoundAt: 'https://www.a.example/terms',
+    });
+
+  /** A second failed read of the row. */
+  const failedAgain = (read: SweepRow) =>
+    revalidate({
+      storedUrl: read.url,
+      evidence: read.evidence,
+      status: read.status,
+      failureCount: read.failureCount,
+      attemptedUrl: read.url,
+      outcome: { ok: false, reason: 'timeout' },
+    });
+
+  test('writes only a row that still holds every value the decision read', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+    const read = row();
+    const result = foundAfresh(read);
+    expect(await makeApplyResult(sql)(read, result)).toBe(true);
+
+    const [set, where] = flat(calls[0].text).split(' WHERE ');
+    expect(where).toMatch(
+      /^company_number = \$\d+ AND url = \$\d+ AND evidence = \$\d+ AND confidence IS NOT DISTINCT FROM \$\d+::numeric AND status = \$\d+ AND failure_count = \$\d+ AND evidence_url IS NOT DISTINCT FROM \$\d+::text AND \(url_pinned_at IS NOT NULL\) = \$\d+::boolean RETURNING company_number$/,
+    );
+    const written = (set.match(/\$\d+/g) ?? []).length;
+    // What it writes is the decision's.
+    expect(calls[0].params.slice(0, written)).toEqual([
+      'https://www.a.example',
+      'verified',
+      'crn_on_page',
+      'https://www.a.example/terms',
+      result.confidence,
+      0,
+      true,
+    ]);
+    // What it locks on is the row as read.
+    expect(calls[0].params.slice(written)).toEqual([
+      '09990117',
+      'https://a.example',
+      'postcode_on_page',
+      '0.850',
+      'unreachable',
+      1,
+      'https://a.example/contact',
+      false,
+    ]);
+  });
+
+  test('a pinned row with no proof page and no confidence is compared as such', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+    const read = row({ evidenceUrl: null, confidence: null, pinned: true });
+    await makeApplyResult(sql)(read, failedAgain(read));
+    expect(calls[0].params.slice(-5)).toEqual([
+      null,
+      'unreachable',
+      1,
+      null,
+      true,
+    ]);
+  });
+
+  test('a row moved since is not written, and the pass is told', async () => {
+    const { sql } = makeFakeSql([]);
+    const read = row();
+    expect(await makeApplyResult(sql)(read, failedAgain(read))).toBe(false);
   });
 });
 

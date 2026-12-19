@@ -74,7 +74,7 @@ export type SweepRow = {
   locality: string | null;
   /** The owner chose the row's address by hand. */
   pinned: boolean;
-  /** Days since a pass last read the site and found the row verified; null when none has. */
+  /** Days since a pass last read the site and found the row verified, as of this pass's read of the row; null when none has. */
   verifiedDaysAgo: number | null;
 };
 

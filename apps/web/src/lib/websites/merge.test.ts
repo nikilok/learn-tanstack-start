@@ -134,6 +134,32 @@ describe('mergeRevalidation — liveness columns', () => {
     expect(merge({}, { verified: false }).bumpVerifiedAt).toBe(false);
     expect(merge({}, { verified: true }).bumpVerifiedAt).toBe(true);
   });
+
+  test('a read that leaves the row unverified clears the date its proof stood on', () => {
+    // A row held on a read and failed afterwards kept a dated proof, and an operator's pass could put it back unread.
+    const held = merge(
+      {},
+      { status: 'candidate', verified: false, live: true },
+    );
+    expect(held).toMatchObject({
+      bumpVerifiedAt: false,
+      clearVerifiedAt: true,
+    });
+    // Verified, the date is stamped, not cleared.
+    expect(merge({}, { verified: true, live: true })).toMatchObject({
+      bumpVerifiedAt: true,
+      clearVerifiedAt: false,
+    });
+    // Unread, it is left as it was: a failed pass says nothing about the proof.
+    const unread = merge(
+      {},
+      { status: 'unreachable', verified: false, live: false },
+    );
+    expect(unread).toMatchObject({
+      bumpVerifiedAt: false,
+      clearVerifiedAt: false,
+    });
+  });
 });
 
 describe('mergeRevalidation — every column is decided', () => {
@@ -143,6 +169,7 @@ describe('mergeRevalidation — every column is decided', () => {
     const next = merge();
     expect(Object.keys(next).sort()).toEqual([
       'bumpVerifiedAt',
+      'clearVerifiedAt',
       'confidence',
       'evidence',
       'evidenceUrl',

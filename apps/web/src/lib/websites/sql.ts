@@ -124,7 +124,11 @@ export function makeApplyResult(sql: Sql) {
         confidence    = ${next.confidence}::numeric,
         failure_count = ${next.failureCount},
         checked_at    = now(),
-        verified_at   = CASE WHEN ${next.bumpVerifiedAt} THEN now() ELSE verified_at END
+        verified_at   = CASE
+          WHEN ${next.bumpVerifiedAt} THEN now()
+          WHEN ${next.clearVerifiedAt} THEN NULL
+          ELSE verified_at
+        END
       WHERE company_number = ${row.companyNumber}
         -- Full optimistic lock on every identity column we read, not just the
         -- URL. A slice runs for up to two hours and the registry importer can
@@ -139,7 +143,7 @@ export function makeApplyResult(sql: Sql) {
         AND url = ${row.url}
         AND evidence = ${row.evidence}
         AND confidence IS NOT DISTINCT FROM ${row.confidence}::numeric
-        -- And on the rest of what the decision read: a row another pass or an owner's edit has since moved is left alone.
+        -- And on its status, failure count, proof page and pin: a row another pass or an owner's edit has since moved is left alone.
         AND status = ${row.status}
         AND failure_count = ${row.failureCount}
         AND evidence_url IS NOT DISTINCT FROM ${row.evidenceUrl}::text

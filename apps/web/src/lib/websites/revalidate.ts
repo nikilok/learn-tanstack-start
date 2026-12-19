@@ -108,7 +108,7 @@ export type RevalidateInput = {
   proofPage?: string | null;
   /** The row's proof page answered this pass, asked because the homepage would not serve our crawler (proofPageToAsk). */
   proofPageAnswered?: boolean;
-  /** Days since a pass last read the site and found the row verified; null when none has. */
+  /** Days since a pass last read the site and found the row verified; null when none has, or a later read left it unverified. */
   verifiedDaysAgo?: number | null;
   /** An operator's pass: a row an earlier pass took off is put back when its site answers with a challenge and its proof still stands. */
   relistChallenged?: boolean;
@@ -343,6 +343,8 @@ export type MergedWebsite = {
   confidence: string;
   failureCount: number;
   bumpVerifiedAt: boolean;
+  /** The site was read and the row left unverified: the proof an earlier pass dated no longer stands. */
+  clearVerifiedAt: boolean;
 };
 
 /**
@@ -378,6 +380,7 @@ export function mergeRevalidation(
     confidence: resultConfidence.toFixed(3),
     failureCount: result.failureCount,
     bumpVerifiedAt: result.verified,
+    clearVerifiedAt: result.live && !result.verified,
   };
 }
 
@@ -440,7 +443,12 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
       const listed = input.status === 'verified';
       const takenOff =
         input.status === 'unreachable' || input.status === 'dead';
-      if (listed || (takenOff && input.relistChallenged === true)) {
+      // Never a `name_and_place` row: its proof is re-read on every pass, and a row found without it keeps its tier.
+      const putBack =
+        takenOff &&
+        input.relistChallenged === true &&
+        input.evidence !== 'name_and_place';
+      if (listed || putBack) {
         const days = Math.floor(input.verifiedDaysAgo ?? 0);
         return {
           ...base,

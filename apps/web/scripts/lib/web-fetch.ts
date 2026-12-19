@@ -339,8 +339,10 @@ async function readCapped(
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
-      chunks.push(value);
-      total += value.byteLength;
+      // Never past the cap, however large the chunk that reaches it.
+      const kept = value.subarray(0, maxBytes - total);
+      chunks.push(kept);
+      total += kept.byteLength;
       if (total >= maxBytes) {
         await reader.cancel();
         break;

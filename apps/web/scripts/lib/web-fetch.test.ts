@@ -757,6 +757,51 @@ describe('a reply that is not the page', () => {
     expect(state.pulls).toBeLessThanOrEqual(20);
   });
 
+  test('is judged on its head alone, however large the chunks it arrives in', async () => {
+    /** A refusal whose body arrives in chunks of the given size. */
+    const inChunks = (html: string, size: number) => {
+      const bytes = new TextEncoder().encode(html);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let at = 0; at < bytes.byteLength; at += size) {
+              controller.enqueue(bytes.subarray(at, at + size));
+            }
+            controller.close();
+          },
+        }),
+        { status: 403, headers: { 'content-type': 'text/html' } },
+      );
+    };
+    // Longer than the head, and nothing a reader keeps.
+    const script = `<script>${'x'.repeat(20_000)}</script>`;
+    const challenge = '<h1>Just a moment...</h1><p>Checking your browser</p>';
+    const late = `<html><body>${script}${challenge}</body></html>`;
+    const early = `<html><body>${challenge}${script}</body></html>`;
+    network(
+      {
+        'https://one.example/': inChunks(late, 1_000_000),
+        'https://one.example/two': inChunks(late, 12_000),
+        'https://one.example/early': inChunks(early, 1_000_000),
+      },
+      { gated: false },
+    );
+    // Past the head: not seen, though stripping the script would bring it to the top. In one chunk, or in two.
+    for (const url of ['https://one.example/', 'https://one.example/two']) {
+      expect(await fetchPage(url)).toEqual({
+        ok: false,
+        reason: 'http_error',
+        status: 403,
+      });
+    }
+    expect(await fetchPage('https://one.example/early')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+      challenged: true,
+    });
+  });
+
   test('is not read at all when it is not text', async () => {
     const { state, body } = endless('Just a moment...');
     network(

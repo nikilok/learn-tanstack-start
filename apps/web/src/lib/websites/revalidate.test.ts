@@ -969,6 +969,7 @@ describe('a site that answers our crawler with a challenge', () => {
       status: 'verified',
       failureCount: 0,
       bumpVerifiedAt: false,
+      clearVerifiedAt: false,
     });
   });
 
@@ -1207,6 +1208,71 @@ describe('an operator’s pass that puts challenged rows back', () => {
       expect(revalidate(takenOff({ status })).status).not.toBe('verified');
     },
   );
+
+  test('never a name_and_place row: one found without its proof keeps its tier, so the stored row cannot say it was listed', () => {
+    for (const status of ['unreachable', 'dead'] as const) {
+      const r = revalidate(takenOff({ evidence: 'name_and_place', status }));
+      expect(r.status).toBe('dead');
+      expect(r.earlierProof).toBeUndefined();
+    }
+    // Listed, it is kept as any proved row is.
+    const listed = revalidate(
+      takenOff({
+        evidence: 'name_and_place',
+        status: 'verified',
+        failureCount: 0,
+      }),
+    );
+    expect(listed.earlierProof).toBe('kept');
+  });
+
+  test('a row held on a read and failed since is not put back: the read cleared the date its proof stood on', () => {
+    const site = {
+      evidence: 'postcode_on_page' as const,
+      proofPage: 'https://www.example.co.uk/contact',
+    };
+    // A read finds a parked page: held, and the date goes.
+    const held = revalidate(
+      input({
+        ...site,
+        status: 'verified',
+        outcome: { ok: true },
+        looksParked: true,
+        verifiedDaysAgo: 30,
+      }),
+    );
+    expect(held).toMatchObject({ status: 'candidate', verified: false });
+    const written = mergeRevalidation(
+      {
+        url: 'https://www.example.co.uk',
+        evidence: site.evidence,
+        evidenceUrl: site.proofPage,
+        confidence: '0.850',
+      },
+      held,
+    );
+    expect(written.clearVerifiedAt).toBe(true);
+    // A later pass times out, then an operator's pass meets a challenge: no date, so nothing to stand on.
+    const failed = revalidate(
+      input({
+        ...site,
+        status: 'candidate',
+        outcome: { ok: false, reason: 'timeout' },
+        verifiedDaysAgo: null,
+      }),
+    );
+    expect(failed).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    const operators = revalidate(
+      takenOff({
+        ...site,
+        status: 'unreachable',
+        failureCount: 1,
+        verifiedDaysAgo: null,
+      }),
+    );
+    expect(operators).toMatchObject({ status: 'dead', failureCount: 2 });
+    expect(operators.earlierProof).toBeUndefined();
+  });
 
   test('a listed row it meets is kept, not counted as put back', () => {
     const r = revalidate(takenOff({ status: 'verified', failureCount: 0 }));

@@ -964,11 +964,12 @@ describe('state machine invariants — a site that answers with a challenge', ()
       days >= 0 &&
       days <= PROOF_STANDS_DAYS;
     const takenOff = input.status === 'unreachable' || input.status === 'dead';
-    return (
-      proofStands &&
-      (input.status === 'verified' ||
-        (takenOff && input.relistChallenged === true))
-    );
+    // A `name_and_place` row is kept while listed and never put back.
+    const askedBack =
+      takenOff &&
+      input.relistChallenged === true &&
+      input.evidence !== 'name_and_place';
+    return proofStands && (input.status === 'verified' || askedBack);
   };
 
   test('the enumeration is actually exercising the space', () => {
@@ -1028,6 +1029,7 @@ describe('state machine invariants — a site that answers with a challenge', ()
         r.verified ||
         r.live ||
         merged.bumpVerifiedAt ||
+        merged.clearVerifiedAt ||
         merged.evidence !== c.input.evidence ||
         merged.url !== STORED_URL ||
         merged.evidenceUrl !== `${STORED_URL}/terms`
@@ -1077,6 +1079,32 @@ describe('state machine invariants — a site that answers with a challenge', ()
       ) {
         violations.push(c.label);
       }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I30. The date a proof stands on says the last read of the site verified the row: stamped by that read, cleared by a read that did not, never moved by a pass that read nothing. */
+  test('I30 — the proof date is stamped by a read that verifies, cleared by a read that does not, and left alone unread', () => {
+    const violations: string[] = [];
+    for (const c of [...CASES, ...UNREAD]) {
+      const r = revalidate(c.input);
+      const merged = mergeRevalidation(
+        {
+          url: STORED_URL,
+          evidence: c.input.evidence,
+          evidenceUrl: null,
+          confidence: null,
+        },
+        r,
+      );
+      const { bumpVerifiedAt: stamped, clearVerifiedAt: cleared } = merged;
+      const verified = r.status === 'verified';
+      // A failed read that is live all the same is the owner's row, read on its proof page.
+      const read = c.input.outcome.ok || r.live;
+      const right = read
+        ? stamped === verified && cleared === !verified
+        : !stamped && !cleared;
+      if (!right) violations.push(c.label);
     }
     expect(violations.slice(0, 10)).toEqual([]);
   });

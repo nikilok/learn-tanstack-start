@@ -196,6 +196,7 @@ describe('makeApplyResult: the lock', () => {
       result.confidence,
       0,
       true,
+      false,
     ]);
     // What it locks on is the row as read.
     expect(calls[0].params.slice(written)).toEqual([
@@ -221,6 +222,35 @@ describe('makeApplyResult: the lock', () => {
       null,
       true,
     ]);
+  });
+
+  test('the proof date is stamped, cleared or left as the decision says', async () => {
+    const dateOf = async (result: ReturnType<typeof revalidate>) => {
+      const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+      await makeApplyResult(sql)(row(), result);
+      const [set] = flat(calls[0].text).split(' WHERE ');
+      expect(set).toMatch(
+        /verified_at = CASE WHEN \$\d+ THEN now\(\) WHEN \$\d+ THEN NULL ELSE verified_at END$/,
+      );
+      const written = (set.match(/\$\d+/g) ?? []).length;
+      return calls[0].params.slice(written - 2, written);
+    };
+    // A read that verifies stamps it.
+    expect(await dateOf(foundAfresh(row()))).toEqual([true, false]);
+    // A read that leaves the row held clears it: a parked page where the site was.
+    const held = revalidate({
+      storedUrl: 'https://a.example',
+      evidence: 'postcode_on_page',
+      status: 'verified',
+      failureCount: 0,
+      attemptedUrl: 'https://a.example',
+      outcome: { ok: true },
+      looksParked: true,
+    });
+    expect(held.status).toBe('candidate');
+    expect(await dateOf(held)).toEqual([false, true]);
+    // A pass that read nothing leaves it.
+    expect(await dateOf(failedAgain(row()))).toEqual([false, false]);
   });
 
   test('a row moved since is not written, and the pass is told', async () => {

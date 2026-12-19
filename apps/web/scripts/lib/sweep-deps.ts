@@ -31,6 +31,7 @@ function toFetchedPage(result: SiteFetch, requested: string): FetchedPage {
     reason: result.reason,
     attemptedUrl: result.attemptedUrl ?? requested,
     status: result.status,
+    challenged: result.challenged === true,
   };
 }
 

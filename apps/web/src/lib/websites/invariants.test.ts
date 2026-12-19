@@ -10,7 +10,12 @@ import {
   upgradeOnlyPredicateSql,
 } from './decide.ts';
 import type { RevalidateFailure, RevalidateInput } from './revalidate.ts';
-import { mergeRevalidation, revalidate } from './revalidate.ts';
+import {
+  mergeRevalidation,
+  PROOF_STANDS_DAYS,
+  revalidate,
+  standsOnEarlierProof,
+} from './revalidate.ts';
 
 /**
  * Property tests over the whole revalidation state machine.
@@ -871,4 +876,236 @@ describe('state machine invariants — the tiers chosen without a proof', () => 
       });
     },
   );
+});
+
+describe('state machine invariants — a site that answers with a challenge', () => {
+  type Unread = {
+    label: string;
+    input: RevalidateInput & {
+      outcome: Extract<RevalidateInput['outcome'], { ok: false }>;
+    };
+  };
+
+  /** The tiers a challenge may leave standing, spelled out: a tier added to the ladder fails here until someone decides whether it stands. */
+  const STANDING: WebsiteEvidence[] = [
+    'assessed',
+    'reviewed',
+    'postcode_on_page',
+    'name_and_place',
+    'registry_confirmed',
+    'crn_on_page',
+    'manual',
+  ];
+
+  /** Statuses a challenge is sent with, spelled out apart from the code. */
+  const CHALLENGE_STATUSES = [401, 403, 429, 503];
+  const OWN_PROOF = `${STORED_URL}/terms`;
+
+  /** Every stored state met by a reply that is not the page: a challenge or not, each age of proof, each kind of proof page, on a scheduled pass and on an operator's. */
+  function* unreadCases(): Generator<Unread> {
+    const ages = [null, -1, 0, 60, PROOF_STANDS_DAYS, PROOF_STANDS_DAYS + 1];
+    const replies: Unread['input']['outcome'][] = [
+      { ok: false, reason: 'http_error', status: 403, challenged: true },
+      { ok: false, reason: 'http_error', status: 429, challenged: true },
+      { ok: false, reason: 'http_error', status: 503, challenged: true },
+      { ok: false, reason: 'http_error', status: 401, challenged: true },
+      { ok: false, reason: 'http_error', status: 404, challenged: true },
+      { ok: false, reason: 'http_error', status: 500, challenged: true },
+      { ok: false, reason: 'http_error', challenged: true },
+      { ok: false, reason: 'http_error', status: 403, challenged: false },
+      { ok: false, reason: 'http_error', status: 403 },
+      { ok: false, reason: 'timeout', challenged: true },
+      { ok: false, reason: 'blocked_by_robots', challenged: true },
+    ];
+    const proofPages = [OWN_PROOF, null, 'https://elsewhere.example/terms'];
+    for (const status of STATUSES) {
+      for (const evidence of EVIDENCES) {
+        for (const failureCount of [0, 2]) {
+          for (const outcome of replies) {
+            for (const verifiedDaysAgo of ages) {
+              for (const relistChallenged of [false, true]) {
+                for (const proofPage of proofPages) {
+                  yield {
+                    label: `${status}/${evidence}/f${failureCount} + ${outcome.reason}/${outcome.status ?? '-'}/challenged:${outcome.challenged ?? '-'} + proof:${verifiedDaysAgo ?? '-'} at ${proofPage ?? '-'} + relist:${relistChallenged}`,
+                    input: {
+                      storedUrl: STORED_URL,
+                      evidence,
+                      status,
+                      failureCount,
+                      attemptedUrl: STORED_URL,
+                      outcome,
+                      verifiedDaysAgo,
+                      relistChallenged,
+                      proofPage,
+                    },
+                  };
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const UNREAD = [...unreadCases()];
+
+  /** The rule, written out apart from the code under test: a challenge, a tier that stands, a proof read on the listed site within the limit, and a row listed or asked back. */
+  const mayStand = ({ input }: Unread): boolean => {
+    const days = input.verifiedDaysAgo;
+    const proofStands =
+      input.outcome.reason === 'http_error' &&
+      input.outcome.challenged === true &&
+      input.outcome.status !== undefined &&
+      CHALLENGE_STATUSES.includes(input.outcome.status) &&
+      input.proofPage === OWN_PROOF &&
+      STANDING.includes(input.evidence) &&
+      typeof days === 'number' &&
+      days >= 0 &&
+      days <= PROOF_STANDS_DAYS;
+    const takenOff = input.status === 'unreachable' || input.status === 'dead';
+    // A `name_and_place` row is kept while listed and never put back.
+    const askedBack =
+      takenOff &&
+      input.relistChallenged === true &&
+      input.evidence !== 'name_and_place';
+    return proofStands && (input.status === 'verified' || askedBack);
+  };
+
+  test('the enumeration is actually exercising the space', () => {
+    expect(UNREAD.length).toBeGreaterThan(5000);
+    expect(UNREAD.filter(mayStand).length).toBeGreaterThan(100);
+    // Every tier is placed: one that stands, or one a challenge never keeps.
+    expect(STANDING.every((tier) => EVIDENCES.includes(tier))).toBe(true);
+  });
+
+  /** I26. The only unread pass that may leave a row listed: a challenge, on a proof that stands, of a row listed or asked back. */
+  test('I26 — an unread pass lists a row exactly when the rule lets it stand', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      const listed = revalidate(c.input).status === 'verified';
+      if (listed !== mayStand(c)) violations.push(c.label);
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** The predicate and the written-out rule agree on which proofs stand. */
+  test('I26b — standsOnEarlierProof is the rule, for every row and reply', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      const listedOrAskedBack = { ...c.input, status: 'verified' as const };
+      if (
+        standsOnEarlierProof(
+          {
+            url: c.input.storedUrl,
+            evidence: c.input.evidence,
+            evidenceUrl: c.input.proofPage ?? null,
+            verifiedDaysAgo: c.input.verifiedDaysAgo,
+          },
+          c.input.outcome,
+        ) !== mayStand({ label: c.label, input: listedOrAskedBack })
+      ) {
+        violations.push(c.label);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I27. Nothing was read, so nothing is stamped or moved: the days a proof stands on can only run down. */
+  test('I27 — an unread pass never stamps a proof, raises a tier or moves the address', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      const r = revalidate(c.input);
+      const merged = mergeRevalidation(
+        {
+          url: STORED_URL,
+          evidence: c.input.evidence,
+          evidenceUrl: `${STORED_URL}/terms`,
+          confidence: evidenceConfidence(c.input.evidence).toFixed(3),
+        },
+        r,
+      );
+      if (
+        r.verified ||
+        r.live ||
+        merged.bumpVerifiedAt ||
+        merged.clearVerifiedAt ||
+        merged.evidence !== c.input.evidence ||
+        merged.url !== STORED_URL ||
+        merged.evidenceUrl !== `${STORED_URL}/terms`
+      ) {
+        violations.push(c.label);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I28. Kept, a row is written back exactly as it stood; put back, with its failures cleared. */
+  test('I28 — a row left standing is the stored row', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD.filter(mayStand)) {
+      const r = revalidate(c.input);
+      const kept = c.input.status === 'verified';
+      const failures = kept ? c.input.failureCount : 0;
+      if (
+        r.failureCount !== failures ||
+        r.earlierProof !== (kept ? 'kept' : 'relisted') ||
+        r.confidence !== evidenceConfidence(c.input.evidence).toFixed(3)
+      ) {
+        violations.push(c.label);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I29. Off the rule a challenge is a refusal like any other: the same verdict, and so toward dead (I2). */
+  test('I29 — where the rule does not apply, a challenge decides as the same refusal without one', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      if (mayStand(c)) continue;
+      const r = revalidate(c.input);
+      const bare = revalidate({
+        ...c.input,
+        outcome: { ...c.input.outcome, challenged: false },
+      });
+      const progressed =
+        r.failureCount > c.input.failureCount || r.status === 'dead';
+      if (
+        !progressed ||
+        r.earlierProof !== undefined ||
+        r.status !== bare.status ||
+        r.failureCount !== bare.failureCount ||
+        r.evidence !== bare.evidence
+      ) {
+        violations.push(c.label);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I30. The date a proof stands on says the last read of the site verified the row: stamped by that read, cleared by a read that did not, never moved by a pass that read nothing. */
+  test('I30 — the proof date is stamped by a read that verifies, cleared by a read that does not, and left alone unread', () => {
+    const violations: string[] = [];
+    for (const c of [...CASES, ...UNREAD]) {
+      const r = revalidate(c.input);
+      const merged = mergeRevalidation(
+        {
+          url: STORED_URL,
+          evidence: c.input.evidence,
+          evidenceUrl: null,
+          confidence: null,
+        },
+        r,
+      );
+      const { bumpVerifiedAt: stamped, clearVerifiedAt: cleared } = merged;
+      const verified = r.status === 'verified';
+      // A failed read that is live all the same is the owner's row, read on its proof page.
+      const read = c.input.outcome.ok || r.live;
+      const right = read
+        ? stamped === verified && cleared === !verified
+        : !stamped && !cleared;
+      if (!right) violations.push(c.label);
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
 });

@@ -44,7 +44,13 @@ export type RevalidateInput = {
   attemptedUrl: string;
   outcome:
     | { ok: true }
-    | { ok: false; reason: RevalidateFailure; status?: number };
+    | {
+        ok: false;
+        reason: RevalidateFailure;
+        status?: number;
+        /** The reply was a bot challenge or a security service's block, not the page (looksChallenged, read by the fetcher). */
+        challenged?: boolean;
+      };
   /** Set when the company's registered number was found on a fetched page. */
   crnFoundAt?: string | null;
   /** Set when the registered office postcode was found on a fetched page. */
@@ -102,6 +108,10 @@ export type RevalidateInput = {
   proofPage?: string | null;
   /** The row's proof page answered this pass, asked because the homepage would not serve our crawler (proofPageToAsk). */
   proofPageAnswered?: boolean;
+  /** Days since a pass last read the site and found the row verified; null when none has, or a later read left it unverified. */
+  verifiedDaysAgo?: number | null;
+  /** An operator's pass: a row an earlier pass took off is put back when its site answers with a challenge and its proof still stands. */
+  relistChallenged?: boolean;
 };
 
 /** What re-reading a `name_and_place` row's proof found. */
@@ -126,6 +136,8 @@ export type RevalidateResult = {
    *  Distinct from `live`: it does not affect the verdict, but it is how the
    *  circuit breaker tells a broken runner from sites that are refusing us. */
   hostAnswered: boolean;
+  /** Set when the site answered with a challenge and nothing was read: the row was kept on its earlier proof, or put back on it by an operator's pass. */
+  earlierProof?: 'kept' | 'relisted';
   note: string;
 };
 
@@ -179,6 +191,11 @@ export const TERMINAL_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set([
  * still serves our crawler the row's proof page (proofPageToAsk). A page of
  * the site was fetched and answered, and a pass that cannot read it fails as
  * any other does.
+ *
+ * A second one widens it on purpose: a reply that is itself a bot challenge
+ * (standsOnEarlierProof). The site stands and a browser passes, so a row a
+ * pass verified within PROOF_STANDS_DAYS keeps its standing, unstamped. A
+ * bare 403 or a robots ban still fails: an emptied host sends the same.
  */
 const ANSWERED_BUT_UNREAD = new Set<RevalidateFailure>([
   'blocked_by_robots',
@@ -203,6 +220,54 @@ function declinedOurCrawler(
 ): boolean {
   if (reason !== 'http_error' || status === undefined) return false;
   return DECLINED_STATUSES.has(status) || (status >= 300 && status < 400);
+}
+
+/** Days a proof stands while its site answers our crawler with a challenge, counted from the last pass that verified the row. */
+export const PROOF_STANDS_DAYS = 365;
+
+/** Statuses a bot challenge or a security block is sent with: a page that is gone says so with another. */
+const CHALLENGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 429, 503]);
+
+/** The fields of a row the earlier-proof rule reads. */
+export type ProvedSite = {
+  url: string;
+  evidence: WebsiteEvidence;
+  /** The page the row's proof was read on; null when none is recorded. */
+  evidenceUrl: string | null;
+  /** Days since a pass last read the site and found the row verified; null when none has. */
+  verifiedDaysAgo?: number | null;
+};
+
+/**
+ * Whether a row may stand on its earlier proof through a pass that read
+ * nothing: its site answered with a challenge and a pass verified it within
+ * PROOF_STANDS_DAYS. Never a bare `registry` row: nothing was read on its site.
+ * Nor a row with no proof page on the site it lists: a row moved to another
+ * address loses its proof page, so the proof was read somewhere else.
+ */
+export function standsOnEarlierProof(
+  row: ProvedSite,
+  failure: { reason: RevalidateFailure; status?: number; challenged?: boolean },
+): boolean {
+  if (failure.reason !== 'http_error' || failure.challenged !== true) {
+    return false;
+  }
+  if (failure.status === undefined || !CHALLENGE_STATUSES.has(failure.status)) {
+    return false;
+  }
+  if (row.evidence === 'registry') return false;
+  if (statusForEvidence(row.evidence) !== 'verified') return false;
+  const site = siteAt(row.url);
+  if (site === null || !row.evidenceUrl || siteAt(row.evidenceUrl) !== site) {
+    return false;
+  }
+  const days = row.verifiedDaysAgo;
+  return (
+    typeof days === 'number' &&
+    Number.isFinite(days) &&
+    days >= 0 &&
+    days <= PROOF_STANDS_DAYS
+  );
 }
 
 /** A page's address without its query, fragment or trailing slash; null when it will not parse. */
@@ -278,6 +343,8 @@ export type MergedWebsite = {
   confidence: string;
   failureCount: number;
   bumpVerifiedAt: boolean;
+  /** The site was read and the row left unverified: the proof an earlier pass dated no longer stands. */
+  clearVerifiedAt: boolean;
 };
 
 /**
@@ -313,6 +380,7 @@ export function mergeRevalidation(
     confidence: resultConfidence.toFixed(3),
     failureCount: result.failureCount,
     bumpVerifiedAt: result.verified,
+    clearVerifiedAt: result.live && !result.verified,
   };
 }
 
@@ -359,7 +427,46 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
       };
     }
 
-    // ONE failure path, with the one exception above. Whether the host refused
+    // A challenge leaves a listed row as it was, unstamped; an operator's pass may put back one taken off.
+    const challenged = input.outcome.challenged === true;
+    if (
+      standsOnEarlierProof(
+        {
+          url: input.storedUrl,
+          evidence: input.evidence,
+          evidenceUrl: input.proofPage ?? null,
+          verifiedDaysAgo: input.verifiedDaysAgo,
+        },
+        { reason, status, challenged },
+      )
+    ) {
+      const listed = input.status === 'verified';
+      const takenOff =
+        input.status === 'unreachable' || input.status === 'dead';
+      // Never a `name_and_place` row: its proof is re-read on every pass, and a row found without it keeps its tier.
+      const putBack =
+        takenOff &&
+        input.relistChallenged === true &&
+        input.evidence !== 'name_and_place';
+      if (listed || putBack) {
+        const days = Math.floor(input.verifiedDaysAgo ?? 0);
+        return {
+          ...base,
+          url: input.storedUrl,
+          status: 'verified',
+          evidence: input.evidence,
+          confidence: evidenceConfidence(input.evidence).toFixed(3),
+          failureCount: listed ? input.failureCount : 0,
+          verified: false,
+          live: false,
+          hostAnswered: true,
+          earlierProof: listed ? 'kept' : 'relisted',
+          note: `not read: the site answered with a challenge (${reason}${status ? ` ${status}` : ''}); ${listed ? 'kept' : 'put back'} on the proof read ${days} days ago`,
+        };
+      }
+    }
+
+    // ONE failure path, with the two exceptions above. Whether the host refused
     // us or never answered at all, the stored URL was not read, so the row
     // cannot render and must move toward being written off. `unreachable`
     // rather than `input.status`: checked_at is the cursor and is stamped on
@@ -367,7 +474,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     // would satisfy the render gate and publish a link we could not reach.
     const failureCount = input.failureCount + 1;
     const dead = failureCount >= DEAD_AFTER_FAILURES;
-    const detail = `${reason}${status ? ` ${status}` : ''}${answered ? ', host answered but the page was not read' : ''}`;
+    const detail = `${reason}${status ? ` ${status}` : ''}${challenged ? ', a challenge' : ''}${answered ? ', host answered but the page was not read' : ''}`;
     return {
       ...base,
       url: input.storedUrl,

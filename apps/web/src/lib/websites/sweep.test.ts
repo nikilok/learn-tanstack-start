@@ -19,6 +19,7 @@ const row = (over: Partial<SweepRow> = {}): SweepRow => ({
   registerTowns: [],
   locality: null,
   pinned: false,
+  verifiedDaysAgo: null,
   ...over,
 });
 
@@ -2284,5 +2285,168 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
     const summary = await sweepWebsites(config({ maxRows: 50 }), h.deps);
     expect(summary.systemicAbort).toBe(false);
     expect(summary.keptOnProofPage).toBe(1);
+  });
+});
+
+describe('a site that answers our crawler with a challenge', () => {
+  // December 2026: 574 proved rows of mapped companies were written off while their hosts answered our crawler with a refusal.
+  const home = 'https://www.example.co.uk';
+  const proved = (over: Partial<SweepRow> = {}): SweepRow =>
+    row({
+      url: home,
+      evidence: 'crn_on_page',
+      confidence: '0.990',
+      everChecked: true,
+      evidenceUrl: `${home}/terms`,
+      verifiedDaysAgo: 60,
+      ...over,
+    });
+  const challenge = (url: string): FetchedPage => ({
+    ok: false,
+    reason: 'http_error',
+    status: 403,
+    attemptedUrl: url,
+    challenged: true,
+  });
+  const refusal = (url: string): FetchedPage => ({
+    ok: false,
+    reason: 'http_error',
+    status: 403,
+    attemptedUrl: url,
+  });
+
+  test('a listed row stays listed on its earlier proof, and nothing more is asked of the site', async () => {
+    const h = harness({
+      rows: [proved()],
+      fetchSite: async (url) => challenge(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.fetchedPaths).toEqual([]);
+    expect(h.applied[0].result).toMatchObject({
+      url: home,
+      status: 'verified',
+      evidence: 'crn_on_page',
+      failureCount: 0,
+      verified: false,
+      live: false,
+      earlierProof: 'kept',
+    });
+    expect(summary).toMatchObject({
+      challenged: 1,
+      keptOnEarlierProof: 1,
+      relisted: 0,
+      live: 0,
+      dead: 0,
+      updated: 1,
+    });
+  });
+
+  test('a refusal that names no challenge takes the row off, as it did', async () => {
+    const h = harness({
+      rows: [proved()],
+      fetchSite: async (url) => refusal(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({
+      status: 'unreachable',
+      failureCount: 1,
+    });
+    expect(summary).toMatchObject({ challenged: 0, keptOnEarlierProof: 0 });
+  });
+
+  test('a challenge is counted whatever becomes of the row', async () => {
+    const h = harness({
+      rows: [
+        proved(),
+        proved({
+          companyNumber: '09999991',
+          evidence: 'registry',
+          confidence: '0.950',
+        }),
+        proved({ companyNumber: '09999992', verifiedDaysAgo: null }),
+        proved({ companyNumber: '09999993', verifiedDaysAgo: 366 }),
+      ],
+      fetchSite: async (url) => challenge(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({ challenged: 4, keptOnEarlierProof: 1 });
+    expect(
+      h.applied.map((a) => (a.result as { status: string }).status),
+    ).toEqual(['verified', 'unreachable', 'unreachable', 'unreachable']);
+  });
+
+  test('a row written off stays off on a scheduled pass, and an operator’s pass puts it back', async () => {
+    const writtenOff = proved({
+      status: 'dead',
+      failureCount: 4,
+      everChecked: false,
+    });
+    const scheduled = harness({
+      rows: [writtenOff],
+      fetchSite: async (url) => challenge(url),
+    });
+    const before = await sweepWebsites(config(), scheduled.deps);
+    expect(scheduled.applied[0].result).toMatchObject({
+      status: 'dead',
+      failureCount: 5,
+    });
+    expect(before).toMatchObject({ challenged: 1, relisted: 0, dead: 1 });
+
+    const operators = harness({
+      rows: [writtenOff],
+      fetchSite: async (url) => challenge(url),
+    });
+    const after = await sweepWebsites(
+      config({ relistChallenged: true }),
+      operators.deps,
+    );
+    expect(operators.applied[0].result).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+      verified: false,
+      earlierProof: 'relisted',
+    });
+    expect(after).toMatchObject({
+      challenged: 1,
+      relisted: 1,
+      keptOnEarlierProof: 0,
+      dead: 0,
+    });
+  });
+
+  test('a dry run previews the same verdict and writes nothing', async () => {
+    const h = harness({
+      rows: [proved()],
+      fetchSite: async (url) => challenge(url),
+    });
+    const summary = await sweepWebsites(config({ dryRun: true }), h.deps);
+    expect(summary).toMatchObject({ keptOnEarlierProof: 1, updated: 0 });
+    expect(h.applied).toEqual([]);
+  });
+
+  test('a row kept this way does not count toward the stop for broken egress', async () => {
+    const dead = Array.from({ length: SYSTEMIC_FAILURE_STREAK - 1 }, (_, i) =>
+      row({
+        companyNumber: `0000000${i}`.slice(-8),
+        url: `https://dead${i}.example.co.uk`,
+      }),
+    );
+    const h = harness({
+      rows: [
+        ...dead,
+        proved(),
+        row({
+          companyNumber: '09999999',
+          url: 'https://dead-last.example.co.uk',
+        }),
+      ],
+      fetchSite: async (url) =>
+        url === home
+          ? challenge(url)
+          : { ok: false, reason: 'dns_or_refused', attemptedUrl: url },
+    });
+    const summary = await sweepWebsites(config({ maxRows: 50 }), h.deps);
+    expect(summary.systemicAbort).toBe(false);
+    expect(summary.keptOnEarlierProof).toBe(1);
   });
 });

@@ -3,8 +3,11 @@ import { describe, expect, test } from 'bun:test';
 import type { RevalidateInput } from './revalidate.ts';
 import {
   DEAD_AFTER_FAILURES,
+  mergeRevalidation,
+  PROOF_STANDS_DAYS,
   proofPageToAsk,
   revalidate,
+  standsOnEarlierProof,
 } from './revalidate.ts';
 
 const input = (over: Partial<RevalidateInput> = {}): RevalidateInput => ({
@@ -910,5 +913,423 @@ describe('proofPageToAsk', () => {
     expect(
       proofPageToAsk({ ...site, evidence: 'reviewed' }, declined),
     ).toBeNull();
+  });
+});
+
+describe('a site that answers our crawler with a challenge', () => {
+  // December 2026: 574 proved rows of mapped companies were written off while their hosts answered our crawler with a refusal.
+  const home = 'https://www.example.co.uk';
+  const challenge = {
+    ok: false as const,
+    reason: 'http_error' as const,
+    status: 403,
+    challenged: true,
+  };
+  const proved = (over: Partial<RevalidateInput> = {}): RevalidateInput =>
+    input({
+      evidence: 'crn_on_page',
+      status: 'verified',
+      outcome: challenge,
+      verifiedDaysAgo: 60,
+      proofPage: `${home}/terms`,
+      ...over,
+    });
+
+  test('a listed row is left as it was: listed, unstamped, its tier and address kept', () => {
+    const r = revalidate(proved());
+    expect(r).toMatchObject({
+      url: home,
+      status: 'verified',
+      evidence: 'crn_on_page',
+      confidence: '0.990',
+      failureCount: 0,
+      verified: false,
+      live: false,
+      hostAnswered: true,
+      earlierProof: 'kept',
+      checkedAt: true,
+    });
+    expect(r.evidenceUrl).toBeNull();
+    expect(r.note).toContain('kept on the proof read 60 days ago');
+  });
+
+  test('written back, it is the row as stored, and no date moves', () => {
+    const stored = {
+      url: home,
+      evidence: 'postcode_on_page' as const,
+      evidenceUrl: `${home}/contact`,
+      confidence: '0.850',
+    };
+    const merged = mergeRevalidation(
+      stored,
+      revalidate(proved({ evidence: 'postcode_on_page' })),
+    );
+    expect(merged).toEqual({
+      ...stored,
+      status: 'verified',
+      failureCount: 0,
+      bumpVerifiedAt: false,
+      clearVerifiedAt: false,
+    });
+  });
+
+  test.each([
+    'manual',
+    'crn_on_page',
+    'registry_confirmed',
+    'name_and_place',
+    'postcode_on_page',
+  ] as const)('a %s row stands on its proof', (evidence) => {
+    expect(revalidate(proved({ evidence }))).toMatchObject({
+      status: 'verified',
+      evidence,
+      earlierProof: 'kept',
+    });
+  });
+
+  test('a bare registry row does not: nothing was read on its site', () => {
+    const r = revalidate(proved({ evidence: 'registry' }));
+    expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    expect(r.earlierProof).toBeUndefined();
+  });
+
+  test.each([401, 403, 429, 503])(
+    'a challenge comes with a status that refuses or defers: %i',
+    (status) => {
+      const r = revalidate(proved({ outcome: { ...challenge, status } }));
+      expect(r.earlierProof).toBe('kept');
+    },
+  );
+
+  test.each([404, 410, 409, 418, 451, 500, 502, undefined])(
+    'a page that is gone or broken is no challenge, whatever its text says: %p',
+    (status) => {
+      const r = revalidate(proved({ outcome: { ...challenge, status } }));
+      expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+      expect(r.earlierProof).toBeUndefined();
+    },
+  );
+
+  // A row moved to another address loses its proof page; a site chosen with no proof never had one.
+  test.each([
+    null,
+    undefined,
+    '',
+    'https://elsewhere.example/terms',
+    'not a url',
+  ])(
+    'a row with no proof page on the site it lists stands on nothing: %p',
+    (proofPage) => {
+      for (const evidence of ['crn_on_page', 'reviewed', 'assessed'] as const) {
+        const r = revalidate(proved({ evidence, proofPage }));
+        expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+        expect(r.earlierProof).toBeUndefined();
+      }
+    },
+  );
+
+  test('the proof page counts on either form of the site’s host', () => {
+    const r = revalidate(proved({ proofPage: 'http://example.co.uk/terms' }));
+    expect(r.earlierProof).toBe('kept');
+  });
+
+  test('a refusal that names no challenge still fails: an emptied host sends the same', () => {
+    for (const challenged of [false, undefined]) {
+      const r = revalidate(proved({ outcome: { ...challenge, challenged } }));
+      expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+      expect(r.earlierProof).toBeUndefined();
+    }
+  });
+
+  test.each([
+    'dns_or_refused',
+    'timeout',
+    'tls',
+    'blocked_by_robots',
+    'not_html',
+    'too_large',
+    'private_address',
+  ] as const)('a read that failed with %s is no challenge', (reason) => {
+    const r = revalidate(
+      proved({ outcome: { ok: false, reason, challenged: true } }),
+    );
+    expect(r.status).toBe('unreachable');
+    // Nor with a status a challenge comes with.
+    const withStatus = revalidate(
+      proved({ outcome: { ok: false, reason, status: 403, challenged: true } }),
+    );
+    expect(withStatus.status).toBe('unreachable');
+  });
+
+  test('the proof stands for PROOF_STANDS_DAYS and not a day longer, so nothing is immortal', () => {
+    expect(
+      revalidate(proved({ verifiedDaysAgo: PROOF_STANDS_DAYS })).status,
+    ).toBe('verified');
+    const late = proved({ verifiedDaysAgo: PROOF_STANDS_DAYS + 0.01 });
+    const first = revalidate(late);
+    expect(first).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    const second = revalidate({
+      ...late,
+      status: first.status,
+      failureCount: first.failureCount,
+    });
+    expect(second.status).toBe('dead');
+  });
+
+  test('a proof no pass has dated stands on nothing', () => {
+    for (const verifiedDaysAgo of [
+      null,
+      undefined,
+      Number.NaN,
+      -1,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      expect(revalidate(proved({ verifiedDaysAgo })).status).toBe(
+        'unreachable',
+      );
+    }
+  });
+
+  test('a row an earlier pass took off stays off', () => {
+    const unreachable = revalidate(
+      proved({ status: 'unreachable', failureCount: 1 }),
+    );
+    expect(unreachable).toMatchObject({ status: 'dead', failureCount: 2 });
+    const dead = revalidate(proved({ status: 'dead', failureCount: 4 }));
+    expect(dead).toMatchObject({ status: 'dead', failureCount: 5 });
+  });
+
+  test.each(['candidate', 'pending', 'none'] as const)(
+    'a %s row is not listed by a challenge',
+    (status) => {
+      expect(revalidate(proved({ status })).status).not.toBe('verified');
+    },
+  );
+
+  test('a row that fails says a challenge was met', () => {
+    const r = revalidate(proved({ evidence: 'registry' }));
+    expect(r.note).toContain('a challenge');
+    expect(r.note).toContain('host answered');
+  });
+
+  test('an owner’s pinned site whose proof page answers is read, not left standing', () => {
+    const r = revalidate(
+      proved({
+        evidence: 'manual',
+        pinned: true,
+        proofPage: `${home}/terms`,
+        proofPageAnswered: true,
+      }),
+    );
+    expect(r).toMatchObject({ status: 'verified', live: true, verified: true });
+    expect(r.earlierProof).toBeUndefined();
+  });
+});
+
+describe('an operator’s pass that puts challenged rows back', () => {
+  const challenge = {
+    ok: false as const,
+    reason: 'http_error' as const,
+    status: 403,
+    challenged: true,
+  };
+  const takenOff = (over: Partial<RevalidateInput> = {}): RevalidateInput =>
+    input({
+      evidence: 'postcode_on_page',
+      status: 'dead',
+      failureCount: 4,
+      outcome: challenge,
+      verifiedDaysAgo: 75,
+      proofPage: 'https://www.example.co.uk/contact',
+      relistChallenged: true,
+      ...over,
+    });
+
+  test('puts back a row an earlier pass wrote off: listed, its failures cleared, unstamped', () => {
+    const r = revalidate(takenOff());
+    expect(r).toMatchObject({
+      status: 'verified',
+      evidence: 'postcode_on_page',
+      confidence: '0.850',
+      failureCount: 0,
+      verified: false,
+      live: false,
+      earlierProof: 'relisted',
+    });
+    expect(r.note).toContain('put back on the proof read 75 days ago');
+  });
+
+  test('an unreachable row too', () => {
+    const r = revalidate(takenOff({ status: 'unreachable', failureCount: 1 }));
+    expect(r).toMatchObject({ status: 'verified', earlierProof: 'relisted' });
+  });
+
+  test('only when asked for', () => {
+    for (const relistChallenged of [false, undefined]) {
+      const r = revalidate(takenOff({ relistChallenged }));
+      expect(r).toMatchObject({ status: 'dead', failureCount: 5 });
+    }
+  });
+
+  test('only on a challenge, and only while the proof stands', () => {
+    expect(
+      revalidate(takenOff({ outcome: { ...challenge, challenged: false } }))
+        .status,
+    ).toBe('dead');
+    expect(
+      revalidate(takenOff({ outcome: { ok: false, reason: 'timeout' } }))
+        .status,
+    ).toBe('dead');
+    expect(
+      revalidate(takenOff({ verifiedDaysAgo: PROOF_STANDS_DAYS + 1 })).status,
+    ).toBe('dead');
+    expect(revalidate(takenOff({ verifiedDaysAgo: null })).status).toBe('dead');
+    expect(revalidate(takenOff({ proofPage: null })).status).toBe('dead');
+    expect(
+      revalidate(takenOff({ outcome: { ...challenge, status: 404 } })).status,
+    ).toBe('dead');
+  });
+
+  test('never a bare registry row, nor a tier that does not land verified', () => {
+    for (const evidence of [
+      'registry',
+      'registry_unconfirmed',
+      'llm_adjudicated',
+      'domain_similarity',
+      'none',
+    ] as const) {
+      expect(revalidate(takenOff({ evidence })).status).toBe('dead');
+    }
+  });
+
+  test.each(['candidate', 'pending', 'none'] as const)(
+    'a %s row was not taken off by a failed read, so it is not put back',
+    (status) => {
+      expect(revalidate(takenOff({ status })).status).not.toBe('verified');
+    },
+  );
+
+  test('never a name_and_place row: one found without its proof keeps its tier, so the stored row cannot say it was listed', () => {
+    for (const status of ['unreachable', 'dead'] as const) {
+      const r = revalidate(takenOff({ evidence: 'name_and_place', status }));
+      expect(r.status).toBe('dead');
+      expect(r.earlierProof).toBeUndefined();
+    }
+    // Listed, it is kept as any proved row is.
+    const listed = revalidate(
+      takenOff({
+        evidence: 'name_and_place',
+        status: 'verified',
+        failureCount: 0,
+      }),
+    );
+    expect(listed.earlierProof).toBe('kept');
+  });
+
+  test('a row held on a read and failed since is not put back: the read cleared the date its proof stood on', () => {
+    const site = {
+      evidence: 'postcode_on_page' as const,
+      proofPage: 'https://www.example.co.uk/contact',
+    };
+    // A read finds a parked page: held, and the date goes.
+    const held = revalidate(
+      input({
+        ...site,
+        status: 'verified',
+        outcome: { ok: true },
+        looksParked: true,
+        verifiedDaysAgo: 30,
+      }),
+    );
+    expect(held).toMatchObject({ status: 'candidate', verified: false });
+    const written = mergeRevalidation(
+      {
+        url: 'https://www.example.co.uk',
+        evidence: site.evidence,
+        evidenceUrl: site.proofPage,
+        confidence: '0.850',
+      },
+      held,
+    );
+    expect(written.clearVerifiedAt).toBe(true);
+    // A later pass times out, then an operator's pass meets a challenge: no date, so nothing to stand on.
+    const failed = revalidate(
+      input({
+        ...site,
+        status: 'candidate',
+        outcome: { ok: false, reason: 'timeout' },
+        verifiedDaysAgo: null,
+      }),
+    );
+    expect(failed).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    const operators = revalidate(
+      takenOff({
+        ...site,
+        status: 'unreachable',
+        failureCount: 1,
+        verifiedDaysAgo: null,
+      }),
+    );
+    expect(operators).toMatchObject({ status: 'dead', failureCount: 2 });
+    expect(operators.earlierProof).toBeUndefined();
+  });
+
+  test('a listed row it meets is kept, not counted as put back', () => {
+    const r = revalidate(takenOff({ status: 'verified', failureCount: 0 }));
+    expect(r).toMatchObject({ status: 'verified', earlierProof: 'kept' });
+  });
+});
+
+describe('standsOnEarlierProof', () => {
+  const row = {
+    url: 'https://www.example.co.uk',
+    evidence: 'crn_on_page' as const,
+    evidenceUrl: 'https://www.example.co.uk/terms',
+    verifiedDaysAgo: 30,
+  };
+  const challenge = {
+    reason: 'http_error' as const,
+    status: 403,
+    challenged: true,
+  };
+
+  test('a proved row met by a challenge stands', () => {
+    expect(standsOnEarlierProof(row, challenge)).toBe(true);
+  });
+
+  test('a refusal that is not a challenge does not', () => {
+    expect(
+      standsOnEarlierProof(row, { reason: 'http_error', status: 403 }),
+    ).toBe(false);
+    expect(
+      standsOnEarlierProof(row, { reason: 'timeout', challenged: true }),
+    ).toBe(false);
+    expect(standsOnEarlierProof(row, { ...challenge, status: 404 })).toBe(
+      false,
+    );
+  });
+
+  test('nor a row whose proof was not read on the site it lists', () => {
+    expect(standsOnEarlierProof({ ...row, evidenceUrl: null }, challenge)).toBe(
+      false,
+    );
+    expect(
+      standsOnEarlierProof(
+        { ...row, evidenceUrl: 'https://elsewhere.example/terms' },
+        challenge,
+      ),
+    ).toBe(false);
+    expect(standsOnEarlierProof({ ...row, url: 'not a url' }, challenge)).toBe(
+      false,
+    );
+  });
+
+  test('the day the proof was read counts, to the limit', () => {
+    const at = (verifiedDaysAgo: number | null) =>
+      standsOnEarlierProof({ ...row, verifiedDaysAgo }, challenge);
+    expect(at(0)).toBe(true);
+    expect(at(PROOF_STANDS_DAYS)).toBe(true);
+    expect(at(PROOF_STANDS_DAYS + 1)).toBe(false);
+    expect(at(null)).toBe(false);
   });
 });

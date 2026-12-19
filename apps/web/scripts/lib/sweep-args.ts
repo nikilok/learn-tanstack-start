@@ -9,7 +9,7 @@ import { parseStrictInt } from './script-utils.ts';
 
 /** Every argument the sweep reads. */
 const KNOWN_ARG =
-  /^--(?:dry-run|verbose|no-render|(?:max-rows|status|address-delay)=.*)$/;
+  /^--(?:dry-run|verbose|no-render|relist-challenged|(?:max-rows|status|address-delay)=.*)$/;
 
 /** What a run of the sweep was asked for. */
 export type SweepArgs = {
@@ -18,6 +18,8 @@ export type SweepArgs = {
   verbose: boolean;
   /** Whether a homepage a plain fetch shows nothing of is read in a browser. */
   render: boolean;
+  /** Whether a row an earlier pass took off is put back when its site answers with a challenge and its proof still stands. */
+  relistChallenged: boolean;
   /** Rows this run takes; undefined leaves the script its default. */
   maxRows?: number;
   status?: SweepSelection['status'];
@@ -47,6 +49,7 @@ export function parseSweepArgs(args: readonly string[]): SweepArgs {
     dryRun: args.includes('--dry-run'),
     verbose: args.includes('--verbose'),
     render: !args.includes('--no-render'),
+    relistChallenged: args.includes('--relist-challenged'),
     maxRows:
       maxRows === undefined ? undefined : parseStrictInt(maxRows, '--max-rows'),
     status,

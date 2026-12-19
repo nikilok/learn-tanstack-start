@@ -3,15 +3,29 @@ import { describe, expect, test } from 'bun:test';
 import { parseSweepArgs } from './sweep-args.ts';
 
 describe('parseSweepArgs', () => {
-  test('no arguments is the nightly run: every status, the default slice, rendering on', () => {
+  test('no arguments is the nightly run: every status, the default slice, rendering on, nothing put back', () => {
     expect(parseSweepArgs([])).toEqual({
       dryRun: false,
       verbose: false,
       render: true,
+      relistChallenged: false,
       maxRows: undefined,
       status: undefined,
       addressDelayMs: undefined,
     });
+  });
+
+  test('putting challenged rows back is asked for by name, and only by its whole name', () => {
+    expect(
+      parseSweepArgs(['--status=dead', '--relist-challenged']),
+    ).toMatchObject({ status: 'dead', relistChallenged: true });
+    for (const arg of [
+      '--relist',
+      '--relist-challenged=1',
+      '--relist_challenged',
+    ]) {
+      expect(() => parseSweepArgs([arg])).toThrow('Unknown arguments');
+    }
   });
 
   test('reads the address delay, in milliseconds; one that is not a whole number stops the run', () => {

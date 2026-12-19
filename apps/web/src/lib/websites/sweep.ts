@@ -74,6 +74,8 @@ export type SweepRow = {
   locality: string | null;
   /** The owner chose the row's address by hand. */
   pinned: boolean;
+  /** Days since a pass last read the site and found the row verified, as of this pass's read of the row; null when none has, or a later read left it unverified. */
+  verifiedDaysAgo: number | null;
 };
 
 export type FetchedPage =
@@ -85,6 +87,8 @@ export type FetchedPage =
       /** HTTP status when the host answered — 403 means live-but-refused, 404
        *  means the page is genuinely gone. */
       status?: number;
+      /** The reply was a bot challenge or a security service's block, not the page. */
+      challenged?: boolean;
     };
 
 export type SweepDeps = {
@@ -125,6 +129,8 @@ export type SweepConfig = {
    *  `process.env.CI`: an env-sniffing guard fails OPEN if the variable is ever
    *  missing, which is the wrong direction for a control protecting data. */
   logRows: boolean;
+  /** An operator's pass: put back a row an earlier pass took off when its site answers with a challenge and its proof still stands. Off unless asked for. */
+  relistChallenged?: boolean;
 };
 
 /** Rows between progress heartbeats. Aggregate counts only — never an
@@ -167,6 +173,11 @@ export type SweepSummary = {
   leftUnread: number;
   /** Owner-pinned rows kept live on their proof page, their homepage declined to our crawler. */
   keptOnProofPage: number;
+  /** Rows whose site answered with a bot challenge, whatever became of them. */
+  challenged: number;
+  /** Of those, listed rows left as they were on a proof that still stands, and rows an operator's pass put back. */
+  keptOnEarlierProof: number;
+  relisted: number;
   errored: number;
   /** Set when the run stopped early because nothing was reachable. */
   systemicAbort: boolean;
@@ -566,6 +577,9 @@ export async function sweepWebsites(
     lockMissed: 0,
     leftUnread: 0,
     keptOnProofPage: 0,
+    challenged: 0,
+    keptOnEarlierProof: 0,
+    relisted: 0,
     errored: 0,
     systemicAbort: false,
   };
@@ -694,7 +708,12 @@ export async function sweepWebsites(
         attemptedUrl: fetched.attemptedUrl,
         outcome: fetched.ok
           ? { ok: true }
-          : { ok: false, reason: fetched.reason, status: fetched.status },
+          : {
+              ok: false,
+              reason: fetched.reason,
+              status: fetched.status,
+              challenged: fetched.challenged,
+            },
         crnFoundAt,
         postcodeFoundAt,
         postcodeConfirms,
@@ -710,7 +729,12 @@ export async function sweepWebsites(
         pinned: row.pinned,
         proofPage: row.evidenceUrl,
         proofPageAnswered,
+        verifiedDaysAgo: row.verifiedDaysAgo,
+        relistChallenged: config.relistChallenged,
       });
+      if (!fetched.ok && fetched.challenged) summary.challenged++;
+      if (result.earlierProof === 'kept') summary.keptOnEarlierProof++;
+      if (result.earlierProof === 'relisted') summary.relisted++;
 
       if (result.live) {
         summary.live++;

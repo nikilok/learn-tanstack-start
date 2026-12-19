@@ -647,6 +647,200 @@ describe('a page opened some other way', () => {
   });
 });
 
+describe('a reply that is not the page', () => {
+  /** A bot challenge, as a security service serves one in place of a page. */
+  const challengePage =
+    '<!DOCTYPE html><html><head><title>Just a moment...</title><script>window._opt={}</script></head><body><noscript>Enable JavaScript and cookies to continue</noscript></body></html>';
+  const refusalPage =
+    '<html><head><title>403 Forbidden</title></head><body><h1>Forbidden</h1></body></html>';
+
+  /** A body that never ends, a kilobyte at a time, counting what was asked of it. */
+  const endless = (text: string) => {
+    const state = { pulls: 0, cancelled: false };
+    const chunk = new TextEncoder().encode(text.padEnd(1024, ' '));
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        state.pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    return { state, body };
+  };
+
+  test.each([403, 429, 503])(
+    'is marked a challenge when its own page is one: %i',
+    async (status) => {
+      network(
+        { 'https://one.example/': page(challengePage, status) },
+        { gated: false },
+      );
+      expect(await fetchPage('https://one.example/')).toEqual({
+        ok: false,
+        reason: 'http_error',
+        status,
+        challenged: true,
+      });
+    },
+  );
+
+  test('is the site’s own only: a forward to another site that challenges there is a plain refusal', async () => {
+    network(
+      {
+        'https://three.example/': moved('https://two.example/'),
+        'https://two.example/': page(challengePage, 403),
+        'https://one.example/': moved('https://www.one.example/'),
+        'https://www.one.example/': page(challengePage, 403),
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://three.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+    });
+    // The other form of its own host is the same site.
+    expect(await fetchPage('https://one.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+      challenged: true,
+    });
+  });
+
+  test('is not when it names none: a bare refusal, a missing page, a server error', async () => {
+    network(
+      {
+        'https://one.example/': page(refusalPage, 403),
+        'https://one.example/gone': page('<h1>Not Found</h1>', 404),
+        'https://one.example/down': page('<h1>Service Unavailable</h1>', 503),
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://one.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+    });
+    expect(await fetchPage('https://one.example/gone')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 404,
+    });
+    expect(await fetchPage('https://one.example/down')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 503,
+    });
+  });
+
+  test('is read to its head and no further, so one that never ends holds nothing', async () => {
+    const { state, body } = endless('<p>Forbidden</p>');
+    network(
+      {
+        'https://one.example/': new Response(body, {
+          status: 403,
+          headers: { 'content-type': 'text/html' },
+        }),
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://one.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+    });
+    expect(state.cancelled).toBe(true);
+    // Sixteen kilobytes, and the chunk or two a stream keeps ready.
+    expect(state.pulls).toBeLessThanOrEqual(20);
+  });
+
+  test('is judged on its head alone, however large the chunks it arrives in', async () => {
+    /** A refusal whose body arrives in chunks of the given size. */
+    const inChunks = (html: string, size: number) => {
+      const bytes = new TextEncoder().encode(html);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let at = 0; at < bytes.byteLength; at += size) {
+              controller.enqueue(bytes.subarray(at, at + size));
+            }
+            controller.close();
+          },
+        }),
+        { status: 403, headers: { 'content-type': 'text/html' } },
+      );
+    };
+    // Longer than the head, and nothing a reader keeps.
+    const script = `<script>${'x'.repeat(20_000)}</script>`;
+    const challenge = '<h1>Just a moment...</h1><p>Checking your browser</p>';
+    const late = `<html><body>${script}${challenge}</body></html>`;
+    const early = `<html><body>${challenge}${script}</body></html>`;
+    network(
+      {
+        'https://one.example/': inChunks(late, 1_000_000),
+        'https://one.example/two': inChunks(late, 12_000),
+        'https://one.example/early': inChunks(early, 1_000_000),
+      },
+      { gated: false },
+    );
+    // Past the head: not seen, though stripping the script would bring it to the top. In one chunk, or in two.
+    for (const url of ['https://one.example/', 'https://one.example/two']) {
+      expect(await fetchPage(url)).toEqual({
+        ok: false,
+        reason: 'http_error',
+        status: 403,
+      });
+    }
+    expect(await fetchPage('https://one.example/early')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+      challenged: true,
+    });
+  });
+
+  test('is not read at all when it is not text', async () => {
+    const { state, body } = endless('Just a moment...');
+    network(
+      {
+        'https://one.example/': new Response(body, {
+          status: 403,
+          headers: { 'content-type': 'image/png' },
+        }),
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://one.example/')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+    });
+    expect(state.cancelled).toBe(true);
+    expect(state.pulls).toBeLessThanOrEqual(2);
+  });
+
+  test('reads the same through fetchSite, which tries no other host after it', async () => {
+    const events = network(
+      { 'https://one.example/': page(challengePage, 403) },
+      { gated: false },
+    );
+    expect(await fetchSite('https://one.example')).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 403,
+      challenged: true,
+      attempts: 1,
+      attemptedUrl: 'https://one.example',
+    });
+    expect(events.filter((event) => !event.endsWith('/robots.txt'))).toEqual([
+      'fetch https://one.example/',
+    ]);
+  });
+});
+
 describe('configureFetch', () => {
   test('a test that installs several fixtures leaves none of them behind', async () => {
     const before: string[] = [];

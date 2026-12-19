@@ -5,9 +5,11 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 
 import { makeFakeSql } from './fake-sql';
 import { publishableWebsiteGate } from './publishable';
+import { revalidate } from './revalidate';
 import { sponsorNamesColumnFor, SPONSOR_NAMES_KEY } from './sponsor-names';
 import { SPONSOR_TOWNS_KEY, sponsorTownsColumnFor } from './sponsor-towns';
-import { makeCoverage, makeSelectRows } from './sql';
+import { makeApplyResult, makeCoverage, makeSelectRows } from './sql';
+import type { SweepRow } from './sweep';
 
 const dialect = new PgDialect();
 
@@ -65,6 +67,46 @@ describe('makeSelectRows: an address the owner pinned', () => {
   });
 });
 
+describe('makeSelectRows: how long ago a pass verified the row', () => {
+  test('reads the days since, which the earlier-proof rule asks for', async () => {
+    const { sql, calls } = makeFakeSql([
+      {
+        company_number: '09990117',
+        url: 'https://a.example',
+        verified_days: 61.5,
+      },
+      {
+        company_number: '09990118',
+        url: 'https://b.example',
+        verified_days: '12.25',
+      },
+      {
+        company_number: '09990119',
+        url: 'https://c.example',
+        verified_days: null,
+      },
+      { company_number: '09990120', url: 'https://d.example' },
+      {
+        company_number: '09990121',
+        url: 'https://e.example',
+        verified_days: 'soon',
+      },
+    ]);
+    const rows = await makeSelectRows(sql)(10);
+    expect(calls[0].text.replace(/\s+/g, ' ')).toContain(
+      '(EXTRACT(EPOCH FROM (now() - w.verified_at)) / 86400)::float8 AS verified_days,',
+    );
+    // No date, or anything that is not a number, is no dated proof.
+    expect(rows.map((r) => r.verifiedDaysAgo)).toEqual([
+      61.5,
+      12.25,
+      null,
+      null,
+      null,
+    ]);
+  });
+});
+
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 
@@ -83,6 +125,138 @@ describe('makeSelectRows: one status', () => {
       await makeSelectRows(sql, { status })(25);
       expect(calls[0].params).toEqual([status, status, 25]);
     }
+  });
+});
+
+// Two passes can hold one row at once: an operator's run beside a scheduled one.
+describe('makeApplyResult: the lock', () => {
+  /** The statement with its comments dropped and its whitespace flattened. */
+  const flat = (text: string) =>
+    text.replace(/--.*$/gm, '').replace(/\s+/g, ' ').trim();
+
+  const row = (over: Partial<SweepRow> = {}): SweepRow => ({
+    companyNumber: '09990117',
+    url: 'https://a.example',
+    status: 'unreachable',
+    evidence: 'postcode_on_page',
+    failureCount: 1,
+    postcode: null,
+    everChecked: true,
+    evidenceUrl: 'https://a.example/contact',
+    confidence: '0.850',
+    companyName: '',
+    sponsorNames: [],
+    registerTowns: [],
+    locality: null,
+    pinned: false,
+    verifiedDaysAgo: 40,
+    ...over,
+  });
+
+  /** A read that answers on another form of the address and finds the number: every value it writes differs from the one read. */
+  const foundAfresh = (read: SweepRow) =>
+    revalidate({
+      storedUrl: read.url,
+      evidence: read.evidence,
+      status: read.status,
+      failureCount: read.failureCount,
+      attemptedUrl: 'https://www.a.example',
+      outcome: { ok: true },
+      crnFoundAt: 'https://www.a.example/terms',
+    });
+
+  /** A second failed read of the row. */
+  const failedAgain = (read: SweepRow) =>
+    revalidate({
+      storedUrl: read.url,
+      evidence: read.evidence,
+      status: read.status,
+      failureCount: read.failureCount,
+      attemptedUrl: read.url,
+      outcome: { ok: false, reason: 'timeout' },
+    });
+
+  test('writes only a row that still holds every value the decision read', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+    const read = row();
+    const result = foundAfresh(read);
+    expect(await makeApplyResult(sql)(read, result)).toBe(true);
+
+    const [set, where] = flat(calls[0].text).split(' WHERE ');
+    expect(where).toMatch(
+      /^company_number = \$\d+ AND url = \$\d+ AND evidence = \$\d+ AND confidence IS NOT DISTINCT FROM \$\d+::numeric AND status = \$\d+ AND failure_count = \$\d+ AND evidence_url IS NOT DISTINCT FROM \$\d+::text AND \(url_pinned_at IS NOT NULL\) = \$\d+::boolean RETURNING company_number$/,
+    );
+    const written = (set.match(/\$\d+/g) ?? []).length;
+    // What it writes is the decision's.
+    expect(calls[0].params.slice(0, written)).toEqual([
+      'https://www.a.example',
+      'verified',
+      'crn_on_page',
+      'https://www.a.example/terms',
+      result.confidence,
+      0,
+      true,
+      false,
+    ]);
+    // What it locks on is the row as read.
+    expect(calls[0].params.slice(written)).toEqual([
+      '09990117',
+      'https://a.example',
+      'postcode_on_page',
+      '0.850',
+      'unreachable',
+      1,
+      'https://a.example/contact',
+      false,
+    ]);
+  });
+
+  test('a pinned row with no proof page and no confidence is compared as such', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+    const read = row({ evidenceUrl: null, confidence: null, pinned: true });
+    await makeApplyResult(sql)(read, failedAgain(read));
+    expect(calls[0].params.slice(-5)).toEqual([
+      null,
+      'unreachable',
+      1,
+      null,
+      true,
+    ]);
+  });
+
+  test('the proof date is stamped, cleared or left as the decision says', async () => {
+    const dateOf = async (result: ReturnType<typeof revalidate>) => {
+      const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+      await makeApplyResult(sql)(row(), result);
+      const [set] = flat(calls[0].text).split(' WHERE ');
+      expect(set).toMatch(
+        /verified_at = CASE WHEN \$\d+ THEN now\(\) WHEN \$\d+ THEN NULL ELSE verified_at END$/,
+      );
+      const written = (set.match(/\$\d+/g) ?? []).length;
+      return calls[0].params.slice(written - 2, written);
+    };
+    // A read that verifies stamps it.
+    expect(await dateOf(foundAfresh(row()))).toEqual([true, false]);
+    // A read that leaves the row held clears it: a parked page where the site was.
+    const held = revalidate({
+      storedUrl: 'https://a.example',
+      evidence: 'postcode_on_page',
+      status: 'verified',
+      failureCount: 0,
+      attemptedUrl: 'https://a.example',
+      outcome: { ok: true },
+      looksParked: true,
+    });
+    expect(held.status).toBe('candidate');
+    expect(await dateOf(held)).toEqual([false, true]);
+    // A pass that read nothing leaves it.
+    expect(await dateOf(failedAgain(row()))).toEqual([false, false]);
+  });
+
+  test('a row moved since is not written, and the pass is told', async () => {
+    const { sql } = makeFakeSql([]);
+    const read = row();
+    expect(await makeApplyResult(sql)(read, failedAgain(read))).toBe(false);
   });
 });
 

@@ -32,13 +32,15 @@ function daysOrNull(value: unknown): number | null {
 const AWAITS_SECOND_READ = `(w.failure_count > 0 AND w.status NOT IN (${TAKEN_OFF.map((status) => `'${status}'`).join(', ')}))`;
 
 /**
- * The most rows of a slice that may wait on a second read: half. The other
- * half is what lets a pass show its egress works, and what keeps the rotation
- * moving when a slice's worth of sites fails twice: one origin serves hundreds
- * of adjacent rows, and unbounded its rows could be every slice for good.
+ * The most rows of a slice that may wait on a second read: half, rounded
+ * down, so a slice of any size holds a row that does not wait and a slice of
+ * one takes none that do. The other half is what lets a pass show its egress
+ * works, and what keeps the rotation moving when a slice's worth of sites
+ * fails twice: one origin serves hundreds of adjacent rows, and unbounded its
+ * rows could be every slice for good.
  */
 export function secondReadCap(maxRows: number): number {
-  return Math.ceil(maxRows / 2);
+  return Math.floor(maxRows / 2);
 }
 
 /**

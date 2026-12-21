@@ -132,7 +132,11 @@ describe('makeSelectRows: one status', () => {
 
   test('at most half a slice waits on a second read, the oldest of them, so every pass reads rows that do not', async () => {
     // One origin serves hundreds of adjacent rows: unbounded, its rows failing twice could be every slice from then on.
-    expect([1, 2, 3, 25, 600].map(secondReadCap)).toEqual([1, 1, 2, 13, 300]);
+    expect([1, 2, 3, 25, 600].map(secondReadCap)).toEqual([0, 1, 1, 12, 300]);
+    // Whatever its size, a slice has room for a row that does not wait.
+    for (let maxRows = 1; maxRows <= 601; maxRows++) {
+      expect(secondReadCap(maxRows), String(maxRows)).toBeLessThan(maxRows);
+    }
     const { sql, calls } = makeFakeSql();
     await makeSelectRows(sql)(600);
     expect(flat(calls[0].text)).toMatch(
@@ -141,6 +145,13 @@ describe('makeSelectRows: one status', () => {
       ),
     );
     expect(calls[0].params).toEqual([null, null, 300, null, null, 600]);
+  });
+
+  test('a slice of one takes no row that waits, so a pass of one row still moves on', async () => {
+    // Its second read held for want of an answer, a row that waits would be every one-row slice from then on.
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(1);
+    expect(calls[0].params).toEqual([null, null, 0, null, null, 1]);
   });
 
   test('the rows it reads first are the ones the pass counts as second reads', async () => {
@@ -171,7 +182,7 @@ describe('makeSelectRows: one status', () => {
     for (const status of ['unreachable', 'dead'] as const) {
       const { sql, calls } = makeFakeSql();
       await makeSelectRows(sql, { status })(25);
-      expect(calls[0].params).toEqual([status, status, 13, status, status, 25]);
+      expect(calls[0].params).toEqual([status, status, 12, status, status, 25]);
     }
   });
 });

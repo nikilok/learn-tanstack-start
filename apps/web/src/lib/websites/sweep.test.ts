@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from 'bun:test';
 
 import type { RevalidateResult } from './revalidate.ts';
 import { awaitsSecondRead } from './revalidate.ts';
+import { secondReadCap } from './sql.ts';
 import { pageShowsCompanyNumber } from './stated-numbers.ts';
 import type { FetchedPage, SweepConfig, SweepDeps, SweepRow } from './sweep.ts';
 import {
@@ -2861,7 +2862,7 @@ describe('a site whose read fails once', () => {
     const waits = (r: SweepRow) => awaitsSecondRead(r);
     const selectRows = async (maxRows: number) => {
       const byAge = [...table].sort((a, b) => a.checked - b.checked);
-      const waiting = byAge.filter(waits).slice(0, Math.ceil(maxRows / 2));
+      const waiting = byAge.filter(waits).slice(0, secondReadCap(maxRows));
       const rest = byAge.filter((r) => !waits(r));
       return [...waiting, ...rest].slice(0, maxRows);
     };

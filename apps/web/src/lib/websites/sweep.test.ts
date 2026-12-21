@@ -2091,17 +2091,22 @@ describe('sweepWebsites — reviewed rows', () => {
   });
 
   test('a site that does not answer once leaves it listed; a second time takes it off, with its tier kept', async () => {
+    // Beside a row that answers: a pass no homepage has answered confirms no failure.
+    const answers = row({
+      companyNumber: '09999990',
+      url: 'https://answers.example.co.uk',
+      everChecked: true,
+    });
     const after = async (failureCount: number) => {
       const h = harness({
-        rows: [{ ...reviewedRow, failureCount }],
-        fetchSite: async (url) => ({
-          ok: false,
-          reason: 'timeout',
-          attemptedUrl: url,
-        }),
+        rows: [{ ...reviewedRow, failureCount }, answers],
+        fetchSite: async (url) =>
+          url === answers.url
+            ? live(url)
+            : { ok: false, reason: 'timeout', attemptedUrl: url },
       });
       await sweepWebsites(config(), h.deps);
-      return h.applied[0].result;
+      return h.applied.find((a) => a.row.url === reviewedRow.url)?.result;
     };
     expect(await after(0)).toMatchObject({
       status: 'verified',
@@ -2358,14 +2363,21 @@ describe('a site that answers our crawler with a challenge', () => {
   });
 
   test('a refusal that names no challenge is a failed read like any other: counted once, off at the second', async () => {
+    // Beside a row that answers: a pass no homepage has answered confirms no failure.
+    const answers = row({
+      companyNumber: '09999990',
+      url: 'https://answers.example.co.uk',
+      everChecked: true,
+    });
     const after = async (failureCount: number) => {
       const h = harness({
-        rows: [proved({ failureCount })],
-        fetchSite: async (url) => refusal(url),
+        rows: [proved({ failureCount }), answers],
+        fetchSite: async (url) =>
+          url === answers.url ? live(url) : refusal(url),
       });
       const summary = await sweepWebsites(config(), h.deps);
       expect(summary).toMatchObject({ challenged: 0, keptOnEarlierProof: 0 });
-      return h.applied[0].result;
+      return h.applied.find((a) => a.row.url === home)?.result;
     };
     expect(await after(0)).toMatchObject({
       status: 'verified',
@@ -2718,15 +2730,135 @@ describe('a site whose read fails once', () => {
     );
   });
 
+  test('a pass no homepage has answered confirms no failure: a second read that fails is left waiting, unwritten', async () => {
+    // One row that does not wait and twenty that do, and nothing answers.
+    const h = harness({
+      rows: slice(20, 1),
+      fetchSite: async (url) => noAnswer(url),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), h.deps);
+    expect(summary).toMatchObject({
+      leftAfterOneFailure: 1,
+      secondReadFailed: 0,
+      secondReadHeld: 20,
+      updated: 1,
+      dead: 0,
+    });
+    // Its one write is the first failure of the row that did not wait.
+    expect(written(h)).toEqual([['verified', 1, false]]);
+    expect(h.applied.map((a) => a.row.failureCount)).toEqual([0]);
+  });
+
+  test('second reads never feed the stop for broken egress, so the oldest of them cannot stall every pass', async () => {
+    // A slice of second reads alone, its oldest gone for good: counted toward the stop, they would end each pass before it wrote a row, and lead the next one.
+    const gone = SYSTEMIC_FAILURE_STREAK + 1;
+    const first = harness({
+      rows: slice(gone + 4, 0),
+      fetchSite: async (url) => {
+        const at = Number(/waiting(\d+)\./.exec(url)?.[1]);
+        return at < gone ? noAnswer(url) : live(url);
+      },
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), first.deps);
+    expect(summary).toMatchObject({
+      systemicAbort: false,
+      secondReadHeld: gone,
+      secondReadLive: 4,
+      secondReadFailed: 0,
+      updated: 4,
+    });
+    // The next pass has rows that do not wait: they answer first, and the ones gone for good come off.
+    const next = harness({
+      rows: slice(gone, 3),
+      fetchSite: async (url) =>
+        url.includes('//waiting') ? noAnswer(url) : live(url),
+    });
+    expect(
+      await sweepWebsites(config({ maxRows: 60 }), next.deps),
+    ).toMatchObject({
+      systemicAbort: false,
+      secondReadHeld: 0,
+      secondReadFailed: gone,
+      updated: gone + 3,
+    });
+  });
+
+  test('a pass whose rows that do not wait all fail still stops, with nothing taken off', async () => {
+    const h = harness({
+      rows: slice(6, SYSTEMIC_FAILURE_STREAK),
+      fetchSite: async (url) => noAnswer(url),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), h.deps);
+    expect(summary).toMatchObject({
+      systemicAbort: true,
+      leftAfterOneFailure: SYSTEMIC_FAILURE_STREAK,
+      secondReadFailed: 0,
+      secondReadHeld: 0,
+    });
+  });
+
+  test('once a homepage has answered in the pass, a second read that fails is written', async () => {
+    // A slice of second reads alone: two fail before one answers, and one fails after it.
+    const h = harness({
+      rows: slice(4, 0),
+      fetchSite: async (url) =>
+        url.includes('//waiting2.') ? live(url) : noAnswer(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({
+      systemicAbort: false,
+      secondReadHeld: 2,
+      secondReadLive: 1,
+      secondReadFailed: 1,
+      updated: 2,
+    });
+    expect(h.applied.map((a) => a.row.url)).toEqual([
+      'https://waiting2.example.co.uk',
+      'https://waiting3.example.co.uk',
+    ]);
+    expect(written(h)).toEqual([
+      ['verified', 0, true],
+      ['unreachable', 2, true],
+    ]);
+  });
+
+  test('a host that answers with a refusal is no homepage answered: a second read it fails is held all the same', async () => {
+    const h = harness({
+      rows: slice(2, 0),
+      fetchSite: async (url) => ({
+        ok: false,
+        reason: 'http_error',
+        status: 403,
+        attemptedUrl: url,
+      }),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({ secondReadHeld: 2, secondReadFailed: 0 });
+    expect(h.applied).toEqual([]);
+  });
+
+  test('a held second read says so in an operator’s log', async () => {
+    const h = harness({
+      rows: slice(1, 0),
+      fetchSite: async (url) => noAnswer(url),
+    });
+    await sweepWebsites(config({ logRows: true }), h.deps);
+    expect(
+      h.logs.some((l) => l.includes('not written: no homepage has answered')),
+    ).toBe(true);
+  });
+
   test('a dry run counts the same and writes nothing', async () => {
     const h = harness({
-      rows: [at('a'), at('bb', { failureCount: 1 })],
-      fetchSite: async (url) => timedOut(url),
+      rows: [at('a'), at('bb', { failureCount: 1 }), at('ccc')],
+      fetchSite: async (url) =>
+        url.includes('//ccc.') ? live(url) : timedOut(url),
     });
     const summary = await sweepWebsites(config({ dryRun: true }), h.deps);
     expect(summary).toMatchObject({
       leftAfterOneFailure: 1,
       secondReadFailed: 1,
+      secondReadHeld: 0,
       updated: 0,
     });
     expect(h.applied).toEqual([]);

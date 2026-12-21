@@ -195,6 +195,7 @@ console.log(`  relisted            : ${summary.relisted}`);
 console.log(`  one_failure_left    : ${summary.leftAfterOneFailure}`);
 console.log(`  second_read_live    : ${summary.secondReadLive}`);
 console.log(`  second_read_failed  : ${summary.secondReadFailed}`);
+console.log(`  second_read_held    : ${summary.secondReadHeld}`);
 console.log(`  failed_by_kind      : ${describeFailures(summary.failedBy)}`);
 console.log(`  addresses_paused    : ${gate.paused()}`);
 console.log(`  errored             : ${summary.errored}`);

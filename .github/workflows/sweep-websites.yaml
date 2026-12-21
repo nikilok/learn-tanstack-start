@@ -191,6 +191,7 @@ jobs:
             echo "| ⏳ Left after one failed read | $(extract one_failure_left) |"
             echo "| 🔁 Second read live | $(extract second_read_live) |"
             echo "| 🔁 Second read failed | $(extract second_read_failed) |"
+            echo "| ⏸️ Second read held | $(extract second_read_held) |"
             echo "| 🧯 Failed by kind | $(extract failed_by_kind) |"
             echo "| 🔇 Addresses paused | $(extract addresses_paused) |"
             echo "| 📮 Postcode shares moved | $(extract postcode_shares) |"

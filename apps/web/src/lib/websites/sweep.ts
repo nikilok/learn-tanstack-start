@@ -42,7 +42,12 @@ import type {
   RevalidateFailure,
   RevalidateResult,
 } from './revalidate.ts';
-import { awaitsSecondRead, proofPageToAsk, revalidate } from './revalidate.ts';
+import {
+  awaitsSecondRead,
+  proofPageToAsk,
+  revalidate,
+  TAKEN_OFF,
+} from './revalidate.ts';
 
 /** Hostname of a URL, or '' when it will not parse. */
 function hostOf(url: string): string {
@@ -183,9 +188,10 @@ export type SweepSummary = {
   relisted: number;
   /** Rows a first failed read left as they were, for the next pass to read first. */
   leftAfterOneFailure: number;
-  /** Rows an earlier pass left that way, read again: those that answered, and those that failed again and came off. */
+  /** Rows an earlier pass left that way, read again: those that answered, those that failed again and came off, and those that failed again before any homepage had answered in the pass, left waiting and unwritten. */
   secondReadLive: number;
   secondReadFailed: number;
+  secondReadHeld: number;
   /** Failed reads by kind (failureKind), whatever became of their rows. */
   failedBy: Record<string, number>;
   errored: number;
@@ -610,6 +616,7 @@ export async function sweepWebsites(
     leftAfterOneFailure: 0,
     secondReadLive: 0,
     secondReadFailed: 0,
+    secondReadHeld: 0,
     failedBy: {},
     errored: 0,
     systemicAbort: false,
@@ -621,8 +628,8 @@ export async function sweepWebsites(
   const selected = await deps.selectRows(config.maxRows);
   summary.selected = selected.length;
   // Second reads go last. At the head, a run of them failing reads as broken
-  // egress and stops a pass that could reach every row behind them; and a pass
-  // whose egress is broken stops before it takes any of them off.
+  // egress and stops a pass that could reach every row behind them. By the
+  // time a pass reaches them, its other rows have shown whether it can read.
   const rows = [
     ...selected.filter((row) => !awaitsSecondRead(row)),
     ...selected.filter((row) => awaitsSecondRead(row)),
@@ -780,13 +787,14 @@ export async function sweepWebsites(
       if (!result.checkedAt) summary.leftAfterOneFailure++;
       // A row an earlier pass left after one failed read: this is its second.
       const secondRead = awaitsSecondRead(row);
+      const failedAgain = secondRead && TAKEN_OFF.includes(result.status);
+      // A pass no homepage has answered cannot tell a site that has gone from
+      // its own egress failing, so it confirms nothing: the row is left
+      // waiting, unwritten, for a pass that can.
+      const held = failedAgain && homepagesAnswered === 0;
       if (secondRead && result.live) summary.secondReadLive++;
-      if (
-        secondRead &&
-        (result.status === 'unreachable' || result.status === 'dead')
-      ) {
-        summary.secondReadFailed++;
-      }
+      if (failedAgain && !held) summary.secondReadFailed++;
+      if (held) summary.secondReadHeld++;
 
       if (result.live) {
         summary.live++;
@@ -799,10 +807,13 @@ export async function sweepWebsites(
         // one origin blocking us aborted the whole nightly slice and red-failed
         // the job with a diagnosis pointing at our network.
         failureStreak = 0;
-      } else {
+      } else if (!secondRead) {
+        // A second read is of a site that failed once already: a run of them
+        // failing says nothing new about our egress. Counted, the oldest of a
+        // slice of second reads could stop every pass before it wrote a row.
         failureStreak++;
       }
-      if (result.status === 'dead') summary.dead++;
+      if (result.status === 'dead' && !held) summary.dead++;
       if (!fetched.ok && fetched.reason === 'blocked_by_robots') {
         summary.robotsBlocked++;
       }
@@ -840,7 +851,7 @@ export async function sweepWebsites(
 
       if (config.logRows) {
         deps.log(
-          `  ${config.dryRun ? '[dry] ' : ''}${row.companyNumber} ${row.url} — ${result.note}`,
+          `  ${config.dryRun ? '[dry] ' : ''}${row.companyNumber} ${row.url} — ${result.note}${held ? '; not written: no homepage has answered in this pass' : ''}`,
         );
       }
 
@@ -850,7 +861,7 @@ export async function sweepWebsites(
         );
       }
 
-      if (config.dryRun) {
+      if (config.dryRun || held) {
         if (abort) break;
         continue;
       }

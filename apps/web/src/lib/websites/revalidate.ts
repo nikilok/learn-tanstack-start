@@ -124,8 +124,8 @@ export type RevalidateResult = {
   confidence: string;
   evidenceUrl: string | null;
   failureCount: number;
-  /** Always set: the row has now been looked at, whatever the answer. */
-  checkedAt: true;
+  /** Whether the pass stamps the row as checked. False only when a first failed read left it as it was: unstamped, it is the next pass's first read. */
+  checkedAt: boolean;
   /** Set when this pass produced identity evidence worth timestamping. */
   verified: boolean;
   /** Whether the site answered. A failure verdict is the sweep's alone to make
@@ -142,14 +142,19 @@ export type RevalidateResult = {
 };
 
 /**
- * Consecutive failed passes before a row is called dead.
+ * Consecutive failed passes before a row stops rendering.
  *
- * One failure is not evidence of death — a timeout, a certificate renewal or a
- * host having a bad afternoon all look identical to a permanent disappearance
- * at the moment they happen. Requiring two consecutive passes costs one sweep
- * cycle of latency and removes almost all of the false demotions.
+ * One failure is not evidence a site has gone — a timeout, a certificate
+ * renewal or a host having a bad afternoon all look identical to a permanent
+ * disappearance at the moment they happen, and so does a pass whose own
+ * network is failing. Of 1,150 rows one failed read had taken off, 708
+ * answered a second read. The first failure therefore leaves the row as it
+ * was, unstamped, so the next pass reads it first.
  */
-export const DEAD_AFTER_FAILURES = 2;
+export const HIDE_AFTER_FAILURES = 2;
+
+/** Consecutive failed passes before a row is called dead: the one after it came off, a whole rotation later. */
+export const DEAD_AFTER_FAILURES = 3;
 
 /** Tiers the postcode check may move between, in either direction. Never
  *  `crn_on_page` or `manual`: the company's own registration number and an
@@ -186,6 +191,10 @@ export const TERMINAL_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set([
  * unverifiable URL correctly stops rendering, and eventually is written off.
  * The distinction survives in the note and in the sweep's own counters, so an
  * operator can tell bot management from a dead domain.
+ *
+ * A first failed read keeps that meaning: it stamps nothing, so the row is as
+ * the last pass to read it left it, and it stops rendering at the second
+ * (HIDE_AFTER_FAILURES).
  *
  * One exception keeps that meaning: an address the owner pinned whose site
  * still serves our crawler the row's proof page (proofPageToAsk). A page of
@@ -342,6 +351,8 @@ export type MergedWebsite = {
   evidenceUrl: string | null;
   confidence: string;
   failureCount: number;
+  /** False when a first failed read left the row as it was: `checked_at` stays, and with it the row's place at the head of the cursor. */
+  stampCheckedAt: boolean;
   bumpVerifiedAt: boolean;
   /** The site was read and the row left unverified: the proof an earlier pass dated no longer stands. */
   clearVerifiedAt: boolean;
@@ -379,6 +390,7 @@ export function mergeRevalidation(
     // the registry publishes for that company is silently discarded, forever.
     confidence: resultConfidence.toFixed(3),
     failureCount: result.failureCount,
+    stampCheckedAt: result.checkedAt,
     bumpVerifiedAt: result.verified,
     clearVerifiedAt: result.live && !result.verified,
   };
@@ -395,6 +407,8 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     const reason = input.outcome.reason;
     const status = input.outcome.status;
     const answered = hostAnswered(reason, status);
+    /** An earlier pass took the row off. */
+    const takenOff = input.status === 'unreachable' || input.status === 'dead';
 
     // An owner's site that declines our crawler its homepage and still serves
     // it the row's proof page is live: a page of the site was fetched and
@@ -427,7 +441,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
       };
     }
 
-    // A challenge leaves a listed row as it was, unstamped; an operator's pass may put back one taken off.
+    // A challenge leaves a listed row listed, its proof date unmoved; an operator's pass may put back one taken off.
     const challenged = input.outcome.challenged === true;
     if (
       standsOnEarlierProof(
@@ -441,8 +455,6 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
       )
     ) {
       const listed = input.status === 'verified';
-      const takenOff =
-        input.status === 'unreachable' || input.status === 'dead';
       // Never a `name_and_place` row: its proof is re-read on every pass, and a row found without it keeps its tier.
       const putBack =
         takenOff &&
@@ -456,7 +468,8 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
           status: 'verified',
           evidence: input.evidence,
           confidence: evidenceConfidence(input.evidence).toFixed(3),
-          failureCount: listed ? input.failureCount : 0,
+          // The site answered and stands: a failure an earlier pass counted against the row is not borne out.
+          failureCount: 0,
           verified: false,
           live: false,
           hostAnswered: true,
@@ -468,13 +481,30 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
 
     // ONE failure path, with the two exceptions above. Whether the host refused
     // us or never answered at all, the stored URL was not read, so the row
-    // cannot render and must move toward being written off. `unreachable`
-    // rather than `input.status`: checked_at is the cursor and is stamped on
-    // every pass including this one, so leaving a failed row as `verified`
-    // would satisfy the render gate and publish a link we could not reach.
+    // moves toward being written off.
     const failureCount = input.failureCount + 1;
-    const dead = failureCount >= DEAD_AFTER_FAILURES;
     const detail = `${reason}${status ? ` ${status}` : ''}${challenged ? ', a challenge' : ''}${answered ? ', host answered but the page was not read' : ''}`;
+    // One failed read proves nothing: the row is left as it was, and unstamped, so the next pass reads it first.
+    if (!takenOff && failureCount < HIDE_AFTER_FAILURES) {
+      return {
+        ...base,
+        checkedAt: false,
+        url: input.storedUrl,
+        status: input.status,
+        evidence: input.evidence,
+        confidence: evidenceConfidence(input.evidence).toFixed(3),
+        failureCount,
+        verified: false,
+        live: false,
+        hostAnswered: answered,
+        note: `failure ${failureCount}/${DEAD_AFTER_FAILURES} (${detail}); left as it was for the next pass`,
+      };
+    }
+    // From the second it comes off, and that pass is stamped: `unreachable`
+    // rather than `input.status`, as a failed row stamped `verified` would
+    // satisfy the render gate and publish a link no pass has reached.
+    // A dead row stays dead, whatever its count.
+    const dead = input.status === 'dead' || failureCount >= DEAD_AFTER_FAILURES;
     return {
       ...base,
       url: input.storedUrl,

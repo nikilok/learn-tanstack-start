@@ -255,23 +255,135 @@ describe('state machine invariants', () => {
     expect(CASES.length).toBeGreaterThan(1000);
   });
 
+  /** The row as stored, for a merge: the tier's own confidence and a proof page on file. */
+  const storedFor = (c: Case) => ({
+    url: STORED_URL,
+    evidence: c.input.evidence,
+    evidenceUrl: `${STORED_URL}/terms`,
+    confidence: evidenceConfidence(c.input.evidence).toFixed(3),
+  });
+
+  /** Whether an earlier pass took the row off. */
+  const takenOff = (c: Case) =>
+    c.input.status === 'unreachable' || c.input.status === 'dead';
+
   /**
-   * I1. The render gate is `status = 'verified' AND checked_at IS NOT NULL`,
-   * and revalidate stamps checked_at on EVERY pass. So a pass that returns
-   * 'verified' is publishing a link, and it may only do that if it just
-   * fetched the stored URL and got a page back.
+   * I1. The render gate is `status = 'verified' AND checked_at IS NOT NULL`.
+   * So a pass that stamps a row 'verified' is publishing a link, and it may
+   * only do that if it just fetched the stored URL and got a page back.
    *
    * This is the invariant the whole sweep exists to enforce, and it is the one
    * most often violated by a side door: a robots ban and a 403 both mean the
    * URL itself was never read.
    */
-  test('I1 — only a successful fetch of the stored url may render', () => {
+  test('I1 — only a successful fetch of the stored url may stamp a row as rendering', () => {
     const violations: string[] = [];
     for (const c of CASES) {
       const r = revalidate(c.input);
-      if (r.status === 'verified' && !c.input.outcome.ok) {
+      if (r.status === 'verified' && r.checkedAt && !c.input.outcome.ok) {
         violations.push(c.label);
       }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /**
+   * I1b. The one failed pass that returns 'verified' is the first, of a row
+   * already 'verified', and it writes the row back as it stood with one more
+   * failure counted. Such a row renders as the last pass to read it left it,
+   * and one no pass has read stays unstamped and does not render.
+   */
+  test('I1b — a failed fetch leaves a row verified only by leaving it as it was', () => {
+    const violations: string[] = [];
+    for (const c of CASES) {
+      if (c.input.outcome.ok) continue;
+      const r = revalidate(c.input);
+      if (r.status !== 'verified') continue;
+      const stored = storedFor(c);
+      const merged = mergeRevalidation(stored, r);
+      const asItWas =
+        c.input.status === 'verified' &&
+        c.input.failureCount === 0 &&
+        merged.failureCount === 1 &&
+        !merged.stampCheckedAt &&
+        !merged.bumpVerifiedAt &&
+        !merged.clearVerifiedAt &&
+        merged.url === stored.url &&
+        merged.evidence === stored.evidence &&
+        merged.evidenceUrl === stored.evidenceUrl &&
+        merged.confidence === stored.confidence;
+      if (!asItWas) violations.push(c.label);
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /**
+   * I31. One failed read proves nothing about a site: of 1,150 rows it had
+   * taken off, 708 answered a second read. So the first changes nothing but
+   * the count, whatever status an earlier pass left, and stamps nothing.
+   */
+  test('I31 — a first failed read changes nothing but the count', () => {
+    const violations: string[] = [];
+    for (const c of CASES) {
+      if (c.input.outcome.ok || takenOff(c) || c.input.failureCount !== 0) {
+        continue;
+      }
+      const r = revalidate(c.input);
+      const stored = storedFor(c);
+      const merged = mergeRevalidation(stored, r);
+      if (
+        r.live ||
+        r.verified ||
+        r.checkedAt ||
+        merged.status !== c.input.status ||
+        merged.failureCount !== 1 ||
+        merged.stampCheckedAt ||
+        merged.bumpVerifiedAt ||
+        merged.clearVerifiedAt ||
+        merged.url !== stored.url ||
+        merged.evidence !== stored.evidence ||
+        merged.evidenceUrl !== stored.evidenceUrl ||
+        merged.confidence !== stored.confidence
+      ) {
+        violations.push(`${c.label} -> ${r.status}/f${r.failureCount}`);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /**
+   * I32. That pass alone leaves the check unstamped. The stamp is what moves a
+   * row to the back of the cursor's queue: an unstamped row is read first by
+   * every pass, so a second kind of unstamped pass could hold the queue's head
+   * for good.
+   */
+  test('I32 — every pass stamps the check but a first failed read', () => {
+    const violations: string[] = [];
+    for (const c of CASES) {
+      const r = revalidate(c.input);
+      const first =
+        !c.input.outcome.ok && !takenOff(c) && c.input.failureCount === 0;
+      if (r.checkedAt === first) violations.push(c.label);
+      if (mergeRevalidation(storedFor(c), r).stampCheckedAt !== r.checkedAt) {
+        violations.push(`${c.label}: the write disagrees`);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /**
+   * I33. The second failed read in a row takes a row off, and no failed read
+   * brings one back: off, it waits for a read that answers.
+   */
+  test('I33 — from its second failure a row is off, and a failed read never brings it back', () => {
+    const violations: string[] = [];
+    for (const c of CASES) {
+      if (c.input.outcome.ok) continue;
+      if (!takenOff(c) && c.input.failureCount === 0) continue;
+      const r = revalidate(c.input);
+      const off = r.status === 'unreachable' || r.status === 'dead';
+      const stillDead = c.input.status !== 'dead' || r.status === 'dead';
+      if (!off || !stillDead) violations.push(`${c.label} -> ${r.status}`);
     }
     expect(violations.slice(0, 10)).toEqual([]);
   });
@@ -920,7 +1032,7 @@ describe('state machine invariants — a site that answers with a challenge', ()
     const proofPages = [OWN_PROOF, null, 'https://elsewhere.example/terms'];
     for (const status of STATUSES) {
       for (const evidence of EVIDENCES) {
-        for (const failureCount of [0, 2]) {
+        for (const failureCount of [0, 1, 2]) {
           for (const outcome of replies) {
             for (const verifiedDaysAgo of ages) {
               for (const relistChallenged of [false, true]) {
@@ -979,12 +1091,26 @@ describe('state machine invariants — a site that answers with a challenge', ()
     expect(STANDING.every((tier) => EVIDENCES.includes(tier))).toBe(true);
   });
 
-  /** I26. The only unread pass that may leave a row listed: a challenge, on a proof that stands, of a row listed or asked back. */
-  test('I26 — an unread pass lists a row exactly when the rule lets it stand', () => {
+  /** I26. The only unread pass that may stamp a row as listed: a challenge, on a proof that stands, of a row listed or asked back. */
+  test('I26 — an unread pass stamps a row as listed exactly when the rule lets it stand', () => {
     const violations: string[] = [];
     for (const c of UNREAD) {
-      const listed = revalidate(c.input).status === 'verified';
+      const r = revalidate(c.input);
+      const listed = r.status === 'verified' && r.checkedAt;
       if (listed !== mayStand(c)) violations.push(c.label);
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I26c. Off the rule, a row stays listed through an unread pass only as any row does through its first failed read: unstamped (I1b, I31). */
+  test('I26c — off the rule, a challenge leaves a row listed only as a first failed read does', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      if (mayStand(c)) continue;
+      const r = revalidate(c.input);
+      const leftListed = r.status === 'verified' && !r.checkedAt;
+      const first = c.input.status === 'verified' && c.input.failureCount === 0;
+      if (leftListed !== first) violations.push(c.label);
     }
     expect(violations.slice(0, 10)).toEqual([]);
   });
@@ -1040,15 +1166,15 @@ describe('state machine invariants — a site that answers with a challenge', ()
     expect(violations.slice(0, 10)).toEqual([]);
   });
 
-  /** I28. Kept, a row is written back exactly as it stood; put back, with its failures cleared. */
-  test('I28 — a row left standing is the stored row', () => {
+  /** I28. Kept or put back, a row is the stored row with its failures cleared: its site answered, so no earlier failed read stands against it. */
+  test('I28 — a row left standing is the stored row, its failures cleared', () => {
     const violations: string[] = [];
     for (const c of UNREAD.filter(mayStand)) {
       const r = revalidate(c.input);
       const kept = c.input.status === 'verified';
-      const failures = kept ? c.input.failureCount : 0;
       if (
-        r.failureCount !== failures ||
+        r.failureCount !== 0 ||
+        !r.checkedAt ||
         r.earlierProof !== (kept ? 'kept' : 'relisted') ||
         r.confidence !== evidenceConfidence(c.input.evidence).toFixed(3)
       ) {
@@ -1075,6 +1201,7 @@ describe('state machine invariants — a site that answers with a challenge', ()
         r.earlierProof !== undefined ||
         r.status !== bare.status ||
         r.failureCount !== bare.failureCount ||
+        r.checkedAt !== bare.checkedAt ||
         r.evidence !== bare.evidence
       ) {
         violations.push(c.label);

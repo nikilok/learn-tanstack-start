@@ -33,7 +33,8 @@ function daysOrNull(value: unknown): number | null {
  *
  * `checked_at ASC NULLS FIRST` makes a never-checked row sort ahead of every
  * checked one, so the first passes drain the backlog the importer created and
- * subsequent passes rotate through by age. The postcode comes from the profile
+ * subsequent passes rotate through by age. A row one failed read left as it
+ * was is not stamped, so it is still the oldest and leads the next slice. The postcode comes from the profile
  * because it is the weaker corroboration when the number is absent; a company
  * we hold no address for simply skips that check. The names and places are
  * what a `name_and_place` row's re-check reads.
@@ -51,7 +52,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         w.evidence_url,
         w.confidence,
         -- "Have we ever completed a SUCCESSFUL pass", not "is checked_at set".
-        -- checked_at is stamped on failures too, so keying off it alone meant a
+        -- checked_at is stamped on failures too, from a row's second, so keying off it alone meant a
         -- row whose first night timed out was excluded from disclosure probing
         -- forever, having never actually been probed once.
         (w.checked_at IS NOT NULL
@@ -123,7 +124,7 @@ export function makeApplyResult(sql: Sql) {
         evidence_url  = ${next.evidenceUrl},
         confidence    = ${next.confidence}::numeric,
         failure_count = ${next.failureCount},
-        checked_at    = now(),
+        checked_at    = CASE WHEN ${next.stampCheckedAt} THEN now() ELSE checked_at END,
         verified_at   = CASE
           WHEN ${next.bumpVerifiedAt} THEN now()
           WHEN ${next.clearVerifiedAt} THEN NULL

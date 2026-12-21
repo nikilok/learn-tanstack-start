@@ -135,6 +135,25 @@ describe('mergeRevalidation — liveness columns', () => {
     expect(merge({}, { verified: true }).bumpVerifiedAt).toBe(true);
   });
 
+  test('stamps the check on every pass but one a first failed read left for the next', () => {
+    // Stamped, a row left as it was would sort to the back and wait a whole rotation for its second read.
+    expect(merge().stampCheckedAt).toBe(true);
+    expect(merge({}, { status: 'unreachable', live: false })).toMatchObject({
+      stampCheckedAt: true,
+    });
+    const left = merge(
+      {},
+      { checkedAt: false, verified: false, live: false, failureCount: 1 },
+    );
+    expect(left).toMatchObject({
+      status: 'verified',
+      failureCount: 1,
+      stampCheckedAt: false,
+      bumpVerifiedAt: false,
+      clearVerifiedAt: false,
+    });
+  });
+
   test('a read that leaves the row unverified clears the date its proof stood on', () => {
     // A row held on a read and failed afterwards kept a dated proof, and an operator's pass could put it back unread.
     const held = merge(
@@ -174,6 +193,7 @@ describe('mergeRevalidation — every column is decided', () => {
       'evidence',
       'evidenceUrl',
       'failureCount',
+      'stampCheckedAt',
       'status',
       'url',
     ]);

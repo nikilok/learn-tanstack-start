@@ -165,7 +165,7 @@ describe('makeApplyResult: the lock', () => {
       crnFoundAt: 'https://www.a.example/terms',
     });
 
-  /** A second failed read of the row. */
+  /** A failed read of the row: one more, for the row as read. */
   const failedAgain = (read: SweepRow) =>
     revalidate({
       storedUrl: read.url,
@@ -195,6 +195,7 @@ describe('makeApplyResult: the lock', () => {
       'https://www.a.example/terms',
       result.confidence,
       0,
+      true,
       true,
       false,
     ]);
@@ -251,6 +252,30 @@ describe('makeApplyResult: the lock', () => {
     expect(await dateOf(held)).toEqual([false, true]);
     // A pass that read nothing leaves it.
     expect(await dateOf(failedAgain(row()))).toEqual([false, false]);
+  });
+
+  test('the check is stamped, but for a row one failed read left for the next pass', async () => {
+    const stampOf = async (read: SweepRow) => {
+      const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+      await makeApplyResult(sql)(read, failedAgain(read));
+      const [set] = flat(calls[0].text).split(' WHERE ');
+      expect(set).toMatch(
+        /failure_count = \$\d+, checked_at = CASE WHEN \$\d+ THEN now\(\) ELSE checked_at END, verified_at = /,
+      );
+      const written = (set.match(/\$\d+/g) ?? []).length;
+      // The failure count, then whether the check is stamped.
+      return calls[0].params.slice(written - 4, written - 2);
+    };
+    // A listed row's first failed read: counted, and its place in the queue kept.
+    expect(await stampOf(row({ status: 'verified', failureCount: 0 }))).toEqual(
+      [1, false],
+    );
+    // Its second takes it off, stamped.
+    expect(await stampOf(row({ status: 'verified', failureCount: 1 }))).toEqual(
+      [2, true],
+    );
+    // A row already off is stamped at every failure.
+    expect(await stampOf(row())).toEqual([2, true]);
   });
 
   test('a row moved since is not written, and the pass is told', async () => {

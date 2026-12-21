@@ -5,7 +5,9 @@
  *
  * One bounded slice per run, ordered by `checked_at ASC NULLS FIRST`: a row
  * never checked sorts first, and every processed row is stamped, so the cursor
- * rotates through the table without needing to remember where it got to.
+ * rotates through the table without needing to remember where it got to. The
+ * one row left unstamped is one a first failed read left as it was: it stays
+ * oldest, so the next run reads it first.
  */
 
 import { hostNamer } from './company-naming.ts';
@@ -178,10 +180,34 @@ export type SweepSummary = {
   /** Of those, listed rows left as they were on a proof that still stands, and rows an operator's pass put back. */
   keptOnEarlierProof: number;
   relisted: number;
+  /** Rows a first failed read left as they were, for the next pass to read first. */
+  leftAfterOneFailure: number;
+  /** Rows an earlier pass left that way, read again: those that answered, and those that failed again and came off. */
+  secondReadLive: number;
+  secondReadFailed: number;
+  /** Failed reads by kind (failureKind), whatever became of their rows. */
+  failedBy: Record<string, number>;
   errored: number;
   /** Set when the run stopped early because nothing was reachable. */
   systemicAbort: boolean;
 };
+
+/** A failed read's kind: the fetcher's reason, and for an HTTP error its status. */
+function failureKind(failed: { reason: string; status?: number }): string {
+  return failed.reason === 'http_error' && failed.status !== undefined
+    ? `http_${failed.status}`
+    : failed.reason;
+}
+
+/** A run's failed reads as one line of counts, most frequent kind first. */
+export function describeFailures(failedBy: Record<string, number>): string {
+  const kinds = Object.entries(failedBy).sort(
+    ([a, m], [b, n]) => n - m || a.localeCompare(b),
+  );
+  return kinds.length === 0
+    ? 'none'
+    : kinds.map(([kind, count]) => `${kind} ${count}`).join(', ');
+}
 
 /**
  * Consecutive unreachable rows, with no success at all, before the run stops.
@@ -580,6 +606,10 @@ export async function sweepWebsites(
     challenged: 0,
     keptOnEarlierProof: 0,
     relisted: 0,
+    leftAfterOneFailure: 0,
+    secondReadLive: 0,
+    secondReadFailed: 0,
+    failedBy: {},
     errored: 0,
     systemicAbort: false,
   };
@@ -735,6 +765,23 @@ export async function sweepWebsites(
       if (!fetched.ok && fetched.challenged) summary.challenged++;
       if (result.earlierProof === 'kept') summary.keptOnEarlierProof++;
       if (result.earlierProof === 'relisted') summary.relisted++;
+      if (!fetched.ok) {
+        const kind = failureKind(fetched);
+        summary.failedBy[kind] = (summary.failedBy[kind] ?? 0) + 1;
+      }
+      if (!result.checkedAt) summary.leftAfterOneFailure++;
+      // A row an earlier pass left after one failed read: this is its second.
+      const secondRead =
+        row.failureCount > 0 &&
+        row.status !== 'unreachable' &&
+        row.status !== 'dead';
+      if (secondRead && result.live) summary.secondReadLive++;
+      if (
+        secondRead &&
+        (result.status === 'unreachable' || result.status === 'dead')
+      ) {
+        summary.secondReadFailed++;
+      }
 
       if (result.live) {
         summary.live++;

@@ -1,8 +1,13 @@
 import { describe, expect, setSystemTime, test } from 'bun:test';
 
+import type { RevalidateResult } from './revalidate.ts';
 import { pageShowsCompanyNumber } from './stated-numbers.ts';
 import type { FetchedPage, SweepConfig, SweepDeps, SweepRow } from './sweep.ts';
-import { SYSTEMIC_FAILURE_STREAK, sweepWebsites } from './sweep.ts';
+import {
+  describeFailures,
+  SYSTEMIC_FAILURE_STREAK,
+  sweepWebsites,
+} from './sweep.ts';
 
 const row = (over: Partial<SweepRow> = {}): SweepRow => ({
   companyNumber: '03260168',
@@ -163,7 +168,7 @@ describe('sweepWebsites', () => {
 
   test('counts a dead row without writing a bad url', async () => {
     const h = harness({
-      rows: [row({ failureCount: 1 })],
+      rows: [row({ status: 'unreachable', failureCount: 2 })],
       fetchSite: async (url) => ({
         ok: false,
         reason: 'dns_or_refused',
@@ -2085,19 +2090,30 @@ describe('sweepWebsites — reviewed rows', () => {
     expect(summary.demoted).toBe(0);
   });
 
-  test('a site that does not answer takes it off, with its tier kept', async () => {
-    const h = harness({
-      rows: [reviewedRow],
-      fetchSite: async (url) => ({
-        ok: false,
-        reason: 'timeout',
-        attemptedUrl: url,
-      }),
+  test('a site that does not answer once leaves it listed; a second time takes it off, with its tier kept', async () => {
+    const after = async (failureCount: number) => {
+      const h = harness({
+        rows: [{ ...reviewedRow, failureCount }],
+        fetchSite: async (url) => ({
+          ok: false,
+          reason: 'timeout',
+          attemptedUrl: url,
+        }),
+      });
+      await sweepWebsites(config(), h.deps);
+      return h.applied[0].result;
+    };
+    expect(await after(0)).toMatchObject({
+      status: 'verified',
+      evidence: 'reviewed',
+      failureCount: 1,
+      checkedAt: false,
     });
-    await sweepWebsites(config(), h.deps);
-    expect(h.applied[0].result).toMatchObject({
+    expect(await after(1)).toMatchObject({
       status: 'unreachable',
       evidence: 'reviewed',
+      failureCount: 2,
+      checkedAt: true,
     });
   });
 });
@@ -2167,9 +2183,9 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
     });
     const summary = await sweepWebsites(config(), h.deps);
     expect(h.applied[0].result).toMatchObject({
-      status: 'unreachable',
       failureCount: 1,
       live: false,
+      checkedAt: false,
     });
     expect(summary).toMatchObject({ keptOnProofPage: 0, live: 0 });
   });
@@ -2186,7 +2202,7 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
       }),
     });
     const summary = await sweepWebsites(config(), h.deps);
-    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(h.applied[0].result).toMatchObject({ live: false, failureCount: 1 });
     expect(summary.keptOnProofPage).toBe(0);
   });
 
@@ -2201,7 +2217,7 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
         ),
     });
     const summary = await sweepWebsites(config(), h.deps);
-    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(h.applied[0].result).toMatchObject({ live: false, failureCount: 1 });
     expect(summary.keptOnProofPage).toBe(0);
   });
 
@@ -2227,7 +2243,7 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
     });
     const summary = await sweepWebsites(config(), h.deps);
     expect(h.fetchedPaths).toEqual([]);
-    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(h.applied[0].result).toMatchObject({ live: false, failureCount: 1 });
     expect(summary.keptOnProofPage).toBe(0);
   });
 
@@ -2257,7 +2273,7 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
     });
     await sweepWebsites(config(), h.deps);
     expect(h.fetchedPaths).toEqual([]);
-    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(h.applied[0].result).toMatchObject({ live: false, failureCount: 1 });
   });
 
   test('a row kept this way does not count toward the stop for broken egress', async () => {
@@ -2341,17 +2357,26 @@ describe('a site that answers our crawler with a challenge', () => {
     });
   });
 
-  test('a refusal that names no challenge takes the row off, as it did', async () => {
-    const h = harness({
-      rows: [proved()],
-      fetchSite: async (url) => refusal(url),
-    });
-    const summary = await sweepWebsites(config(), h.deps);
-    expect(h.applied[0].result).toMatchObject({
-      status: 'unreachable',
+  test('a refusal that names no challenge is a failed read like any other: counted once, off at the second', async () => {
+    const after = async (failureCount: number) => {
+      const h = harness({
+        rows: [proved({ failureCount })],
+        fetchSite: async (url) => refusal(url),
+      });
+      const summary = await sweepWebsites(config(), h.deps);
+      expect(summary).toMatchObject({ challenged: 0, keptOnEarlierProof: 0 });
+      return h.applied[0].result;
+    };
+    expect(await after(0)).toMatchObject({
+      status: 'verified',
       failureCount: 1,
+      checkedAt: false,
     });
-    expect(summary).toMatchObject({ challenged: 0, keptOnEarlierProof: 0 });
+    expect(await after(1)).toMatchObject({
+      status: 'unreachable',
+      failureCount: 2,
+      checkedAt: true,
+    });
   });
 
   test('a challenge is counted whatever becomes of the row', async () => {
@@ -2370,9 +2395,18 @@ describe('a site that answers our crawler with a challenge', () => {
     });
     const summary = await sweepWebsites(config(), h.deps);
     expect(summary).toMatchObject({ challenged: 4, keptOnEarlierProof: 1 });
+    // The first is kept and stamped; the others are failed reads, counted and left for the next pass.
     expect(
-      h.applied.map((a) => (a.result as { status: string }).status),
-    ).toEqual(['verified', 'unreachable', 'unreachable', 'unreachable']);
+      h.applied.map((a) => {
+        const r = a.result as RevalidateResult;
+        return [r.earlierProof ?? '-', r.failureCount, r.checkedAt];
+      }),
+    ).toEqual([
+      ['kept', 0, true],
+      ['-', 1, false],
+      ['-', 1, false],
+      ['-', 1, false],
+    ]);
   });
 
   test('a row written off stays off on a scheduled pass, and an operator’s pass puts it back', async () => {
@@ -2448,5 +2482,187 @@ describe('a site that answers our crawler with a challenge', () => {
     const summary = await sweepWebsites(config({ maxRows: 50 }), h.deps);
     expect(summary.systemicAbort).toBe(false);
     expect(summary.keptOnEarlierProof).toBe(1);
+  });
+});
+
+describe('a site whose read fails once', () => {
+  // December 2026: of 1,150 rows one failed read had taken off, 708 answered a second read.
+  const timedOut = (url: string): FetchedPage => ({
+    ok: false,
+    reason: 'timeout',
+    attemptedUrl: url,
+  });
+  const at = (host: string, over: Partial<SweepRow> = {}): SweepRow =>
+    row({
+      companyNumber: `0999999${host.length}`,
+      url: `https://${host}.example.co.uk`,
+      ...over,
+    });
+  /** What each write carried: the status, the failures counted, whether the check is stamped. */
+  const written = (h: Harness) =>
+    h.applied.map((a) => {
+      const r = a.result as RevalidateResult;
+      return [r.status, r.failureCount, r.checkedAt];
+    });
+
+  test('is left as it was and counted, and the run says how its reads failed', async () => {
+    const h = harness({
+      rows: [at('a'), at('bb'), at('ccc'), at('dddd')],
+      fetchSite: async (url) => {
+        if (url.includes('//bb.')) return timedOut(url);
+        if (url.includes('//dddd.')) return timedOut(url);
+        if (url.includes('//ccc.')) {
+          return {
+            ok: false,
+            reason: 'http_error',
+            status: 503,
+            attemptedUrl: url,
+          };
+        }
+        return live(url);
+      },
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({
+      live: 1,
+      dead: 0,
+      updated: 4,
+      leftAfterOneFailure: 3,
+      secondReadLive: 0,
+      secondReadFailed: 0,
+      failedBy: { timeout: 2, http_503: 1 },
+    });
+    expect(written(h)).toEqual([
+      ['verified', 0, true],
+      ['verified', 1, false],
+      ['verified', 1, false],
+      ['verified', 1, false],
+    ]);
+  });
+
+  test('read again by the next pass, it is cleared when it answers and taken off when it does not', async () => {
+    const h = harness({
+      rows: [at('a', { failureCount: 1 }), at('bb', { failureCount: 1 })],
+      fetchSite: async (url) =>
+        url.includes('//bb.') ? timedOut(url) : live(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({
+      live: 1,
+      leftAfterOneFailure: 0,
+      secondReadLive: 1,
+      secondReadFailed: 1,
+      failedBy: { timeout: 1 },
+    });
+    expect(written(h)).toEqual([
+      ['verified', 0, true],
+      ['unreachable', 2, true],
+    ]);
+  });
+
+  test('a row an earlier pass took off is not a second read: it was never left', async () => {
+    const h = harness({
+      rows: [
+        at('a', { status: 'unreachable', failureCount: 2 }),
+        at('bb', { status: 'unreachable', failureCount: 2 }),
+        at('ccc', { status: 'unreachable', failureCount: 1 }),
+      ],
+      fetchSite: async (url) =>
+        url.includes('//a.') ? live(url) : timedOut(url),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({
+      live: 1,
+      dead: 1,
+      leftAfterOneFailure: 0,
+      secondReadLive: 0,
+      secondReadFailed: 0,
+    });
+    expect(written(h)).toEqual([
+      ['verified', 0, true],
+      ['dead', 3, true],
+      ['unreachable', 2, true],
+    ]);
+  });
+
+  test('a challenge its proof stands through is neither: the row is kept, its failure cleared', async () => {
+    const home = 'https://a.example.co.uk';
+    const h = harness({
+      rows: [
+        at('a', {
+          evidence: 'crn_on_page',
+          confidence: '0.990',
+          everChecked: true,
+          evidenceUrl: `${home}/terms`,
+          verifiedDaysAgo: 60,
+          failureCount: 1,
+        }),
+      ],
+      fetchSite: async (url) => ({
+        ok: false,
+        reason: 'http_error',
+        status: 403,
+        attemptedUrl: url,
+        challenged: true,
+      }),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(summary).toMatchObject({
+      keptOnEarlierProof: 1,
+      leftAfterOneFailure: 0,
+      secondReadLive: 0,
+      secondReadFailed: 0,
+      failedBy: { http_403: 1 },
+    });
+    expect(written(h)).toEqual([['verified', 0, true]]);
+  });
+
+  test('a pass whose egress is broken still stops, and takes nothing off on the way', async () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      row({ companyNumber: String(i).padStart(8, '0') }),
+    );
+    const h = harness({
+      rows,
+      fetchSite: async (url) => ({
+        ok: false,
+        reason: 'dns_or_refused',
+        attemptedUrl: url,
+      }),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), h.deps);
+    expect(summary.systemicAbort).toBe(true);
+    expect(summary.leftAfterOneFailure).toBe(SYSTEMIC_FAILURE_STREAK);
+    expect(summary.failedBy).toEqual({
+      dns_or_refused: SYSTEMIC_FAILURE_STREAK,
+    });
+    expect(new Set(written(h).map((w) => w.join('/')))).toEqual(
+      new Set(['verified/1/false']),
+    );
+  });
+
+  test('a dry run counts the same and writes nothing', async () => {
+    const h = harness({
+      rows: [at('a'), at('bb', { failureCount: 1 })],
+      fetchSite: async (url) => timedOut(url),
+    });
+    const summary = await sweepWebsites(config({ dryRun: true }), h.deps);
+    expect(summary).toMatchObject({
+      leftAfterOneFailure: 1,
+      secondReadFailed: 1,
+      updated: 0,
+    });
+    expect(h.applied).toEqual([]);
+  });
+});
+
+describe('describeFailures', () => {
+  test('lists the kinds by count, then by name', () => {
+    expect(
+      describeFailures({ timeout: 2, http_403: 5, dns_or_refused: 2 }),
+    ).toBe('http_403 5, dns_or_refused 2, timeout 2');
+  });
+
+  test('says when no read failed', () => {
+    expect(describeFailures({})).toBe('none');
   });
 });

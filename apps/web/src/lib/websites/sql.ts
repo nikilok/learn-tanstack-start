@@ -38,12 +38,14 @@ const AWAITS_SECOND_READ = `(w.failure_count > 0 AND w.status NOT IN (${TAKEN_OF
  * `checked_at ASC NULLS FIRST` makes a never-checked row sort ahead of every
  * checked one, so the first passes drain the backlog the importer created and
  * subsequent passes rotate through by age. A row one failed read left as it
- * was leads them all: unstamped it is only the oldest checked row, and a slice
- * of never-checked rows would hold its second read back while it stays listed.
- * The postcode comes from the profile
- * because it is the weaker corroboration when the number is absent; a company
- * we hold no address for simply skips that check. The names and places are
- * what a `name_and_place` row's re-check reads.
+ * was is taken ahead of them all: unstamped it is only the oldest checked row,
+ * and a slice of never-checked rows would hold its second read back while it
+ * stays listed. The pass reads the rows it takes this way last (sweep.ts).
+ *
+ * The postcode comes from the profile because it is the weaker corroboration
+ * when the number is absent; a company we hold no address for simply skips
+ * that check. The names and places are what a `name_and_place` row's re-check
+ * reads.
  */
 export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
   const status = selection.status ?? null;

@@ -7,7 +7,8 @@
  * never checked sorts first, and every processed row is stamped, so the cursor
  * rotates through the table without needing to remember where it got to. The
  * one row left unstamped is one a first failed read left as it was: the
- * selection reads such rows first, so its second read is the next run's.
+ * selection takes such rows first, so its second read is the next run's, and
+ * the run reads them last, once the rest of the slice has shown its egress works.
  */
 
 import { hostNamer } from './company-naming.ts';
@@ -617,8 +618,15 @@ export async function sweepWebsites(
   // Homepages that answered, whatever became of their rows: what the stop for broken egress reads.
   let homepagesAnswered = 0;
 
-  const rows = await deps.selectRows(config.maxRows);
-  summary.selected = rows.length;
+  const selected = await deps.selectRows(config.maxRows);
+  summary.selected = selected.length;
+  // Second reads go last. At the head, a run of them failing reads as broken
+  // egress and stops a pass that could reach every row behind them; and a pass
+  // whose egress is broken stops before it takes any of them off.
+  const rows = [
+    ...selected.filter((row) => !awaitsSecondRead(row)),
+    ...selected.filter((row) => awaitsSecondRead(row)),
+  ];
 
   for (const [index, row] of rows.entries()) {
     if (index > 0) await deps.sleep(config.delayMs);

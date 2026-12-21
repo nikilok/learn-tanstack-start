@@ -2640,6 +2640,84 @@ describe('a site whose read fails once', () => {
     );
   });
 
+  test('second reads are read after the rest of the slice, though the selection takes them first', async () => {
+    const read: string[] = [];
+    const h = harness({
+      rows: [
+        at('a', { failureCount: 1 }),
+        at('ccc', { failureCount: 1 }),
+        at('bb'),
+        at('dddd'),
+      ],
+      fetchSite: async (url) => {
+        read.push(new URL(url).host.split('.')[0]);
+        return live(url);
+      },
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(read).toEqual(['bb', 'dddd', 'a', 'ccc']);
+    expect(summary).toMatchObject({ selected: 4, live: 4, secondReadLive: 2 });
+  });
+
+  /** Rows that wait on a second read and rows that do not, as the selection orders them: the waiting ones first. */
+  const slice = (waiting: number, fresh: number): SweepRow[] => [
+    ...Array.from({ length: waiting }, (_, i) =>
+      row({
+        companyNumber: `0888${String(i).padStart(4, '0')}`,
+        url: `https://waiting${i}.example.co.uk`,
+        failureCount: 1,
+      }),
+    ),
+    ...Array.from({ length: fresh }, (_, i) =>
+      row({
+        companyNumber: `0777${String(i).padStart(4, '0')}`,
+        url: `https://fresh${i}.example.co.uk`,
+      }),
+    ),
+  ];
+  const noAnswer = (url: string): FetchedPage => ({
+    ok: false,
+    reason: 'dns_or_refused',
+    attemptedUrl: url,
+  });
+
+  test('a run of second reads that all fail does not stop a pass whose egress works', async () => {
+    // Read at the head of a pass, sites that have gone for good would look like the pass's own network failing.
+    const waiting = SYSTEMIC_FAILURE_STREAK + 5;
+    const h = harness({
+      rows: slice(waiting, 5),
+      fetchSite: async (url) =>
+        url.includes('//waiting') ? noAnswer(url) : live(url),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), h.deps);
+    expect(summary).toMatchObject({
+      systemicAbort: false,
+      live: 5,
+      secondReadFailed: waiting,
+      updated: waiting + 5,
+    });
+  });
+
+  test('a pass whose egress is broken stops before it reaches a second read, so it takes none off', async () => {
+    const h = harness({
+      rows: slice(5, SYSTEMIC_FAILURE_STREAK + 5),
+      fetchSite: async (url) => noAnswer(url),
+    });
+    const summary = await sweepWebsites(config({ maxRows: 60 }), h.deps);
+    expect(summary).toMatchObject({
+      systemicAbort: true,
+      leftAfterOneFailure: SYSTEMIC_FAILURE_STREAK,
+      secondReadFailed: 0,
+    });
+    // Every row it wrote was a first failure, left as it was.
+    expect(h.applied.map((a) => a.row.failureCount)).toEqual(
+      Array.from({ length: SYSTEMIC_FAILURE_STREAK }, () => 0),
+    );
+    expect(new Set(written(h).map((w) => w.join('/')))).toEqual(
+      new Set(['verified/1/false']),
+    );
+  });
+
   test('a dry run counts the same and writes nothing', async () => {
     const h = harness({
       rows: [at('a'), at('bb', { failureCount: 1 })],

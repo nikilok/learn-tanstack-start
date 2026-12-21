@@ -9,7 +9,7 @@ import { sql as raw } from 'drizzle-orm';
 
 import { publishableWebsiteGate } from './publishable.ts';
 import type { RevalidateResult } from './revalidate.ts';
-import { mergeRevalidation } from './revalidate.ts';
+import { mergeRevalidation, TAKEN_OFF } from './revalidate.ts';
 import { sponsorNamesColumnFor, sponsorNamesOf } from './sponsor-names.ts';
 import { sponsorTownsColumnFor, sponsorTownsOf } from './sponsor-towns.ts';
 import type { SweepRow } from './sweep.ts';
@@ -28,13 +28,19 @@ function daysOrNull(value: unknown): number | null {
   return Number.isFinite(days) ? days : null;
 }
 
+/** awaitsSecondRead as the selection reads it off a row, built from the same statuses. */
+const AWAITS_SECOND_READ = `(w.failure_count > 0 AND w.status NOT IN (${TAKEN_OFF.map((status) => `'${status}'`).join(', ')}))`;
+
 /**
- * One bounded slice, oldest-checked first.
+ * One bounded slice: rows that wait on their second read, then oldest-checked
+ * first.
  *
  * `checked_at ASC NULLS FIRST` makes a never-checked row sort ahead of every
  * checked one, so the first passes drain the backlog the importer created and
  * subsequent passes rotate through by age. A row one failed read left as it
- * was is not stamped, so it is still the oldest and leads the next slice. The postcode comes from the profile
+ * was leads them all: unstamped it is only the oldest checked row, and a slice
+ * of never-checked rows would hold its second read back while it stays listed.
+ * The postcode comes from the profile
  * because it is the weaker corroboration when the number is absent; a company
  * we hold no address for simply skips that check. The names and places are
  * what a `name_and_place` row's re-check reads.
@@ -69,7 +75,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         ON p.company_number = w.company_number
       WHERE w.url IS NOT NULL
         AND (${status}::text IS NULL OR w.status = ${status})
-      ORDER BY w.checked_at ASC NULLS FIRST
+      ORDER BY ${sql.unsafe(AWAITS_SECOND_READ)} DESC, w.checked_at ASC NULLS FIRST
       LIMIT ${maxRows}
     `;
     return rows.map((r) => ({

@@ -11,6 +11,7 @@ import {
 } from './decide.ts';
 import type { RevalidateFailure, RevalidateInput } from './revalidate.ts';
 import {
+  awaitsSecondRead,
   mergeRevalidation,
   PROOF_STANDS_DAYS,
   revalidate,
@@ -384,6 +385,31 @@ describe('state machine invariants', () => {
       const off = r.status === 'unreachable' || r.status === 'dead';
       const stillDead = c.input.status !== 'dead' || r.status === 'dead';
       if (!off || !stillDead) violations.push(`${c.label} -> ${r.status}`);
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /**
+   * I34. The selection reads first the rows that wait on a second read
+   * (awaitsSecondRead), ahead of every other row. They are exactly the rows a
+   * pass left unstamped, and the next pass to write such a row stamps it: no
+   * row holds the head of the queue for more than one pass.
+   */
+  test('I34 — a pass leaves a row waiting on a second read exactly when it leaves it unstamped, and never twice', () => {
+    const violations: string[] = [];
+    for (const c of CASES) {
+      const r = revalidate(c.input);
+      const waits = awaitsSecondRead({
+        status: r.status,
+        failureCount: r.failureCount,
+      });
+      if (waits === r.checkedAt) {
+        violations.push(`${c.label} -> ${r.status}/f${r.failureCount}`);
+      }
+      // A row that came in waiting never leaves waiting.
+      if (awaitsSecondRead(c.input) && waits) {
+        violations.push(`${c.label}: left waiting a second time`);
+      }
     }
     expect(violations.slice(0, 10)).toEqual([]);
   });
@@ -1179,6 +1205,23 @@ describe('state machine invariants — a site that answers with a challenge', ()
         r.confidence !== evidenceConfidence(c.input.evidence).toFixed(3)
       ) {
         violations.push(c.label);
+      }
+    }
+    expect(violations.slice(0, 10)).toEqual([]);
+  });
+
+  /** I34b. Through a challenge too, a row waits on a second read exactly when the pass left it unstamped: one left standing does not wait. */
+  test('I34b — a challenge leaves a row waiting on a second read exactly when it leaves it unstamped', () => {
+    const violations: string[] = [];
+    for (const c of UNREAD) {
+      const r = revalidate(c.input);
+      const waits = awaitsSecondRead({
+        status: r.status,
+        failureCount: r.failureCount,
+      });
+      if (waits === r.checkedAt) violations.push(c.label);
+      if (awaitsSecondRead(c.input) && waits) {
+        violations.push(`${c.label}: left waiting a second time`);
       }
     }
     expect(violations.slice(0, 10)).toEqual([]);

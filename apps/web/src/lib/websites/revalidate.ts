@@ -156,6 +156,17 @@ export const HIDE_AFTER_FAILURES = 2;
 /** Consecutive failed passes before a row is called dead: the one after it came off, a whole rotation later. */
 export const DEAD_AFTER_FAILURES = 3;
 
+/** Statuses of a row a failed read has taken off. */
+export const TAKEN_OFF: readonly WebsiteStatus[] = ['unreachable', 'dead'];
+
+/** Whether a row waits on its second read: a failed read is counted against it, and no pass has taken it off. */
+export function awaitsSecondRead(row: {
+  status: WebsiteStatus;
+  failureCount: number;
+}): boolean {
+  return row.failureCount > 0 && !TAKEN_OFF.includes(row.status);
+}
+
 /** Tiers the postcode check may move between, in either direction. Never
  *  `crn_on_page` or `manual`: the company's own registration number and an
  *  owner's decision both outrank an address match. */
@@ -408,7 +419,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
     const status = input.outcome.status;
     const answered = hostAnswered(reason, status);
     /** An earlier pass took the row off. */
-    const takenOff = input.status === 'unreachable' || input.status === 'dead';
+    const takenOff = TAKEN_OFF.includes(input.status);
 
     // An owner's site that declines our crawler its homepage and still serves
     // it the row's proof page is live: a page of the site was fetched and

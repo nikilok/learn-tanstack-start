@@ -5,7 +5,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 
 import { makeFakeSql } from './fake-sql';
 import { publishableWebsiteGate } from './publishable';
-import { revalidate } from './revalidate';
+import { awaitsSecondRead, revalidate, TAKEN_OFF } from './revalidate';
 import { sponsorNamesColumnFor, SPONSOR_NAMES_KEY } from './sponsor-names';
 import { SPONSOR_TOWNS_KEY, sponsorTownsColumnFor } from './sponsor-towns';
 import { makeApplyResult, makeCoverage, makeSelectRows } from './sql';
@@ -110,13 +110,37 @@ describe('makeSelectRows: how long ago a pass verified the row', () => {
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 
-  test('unset, the pass takes every row by age', async () => {
+  test('unset, the pass takes rows that wait on their second read, then every row by age', async () => {
     const { sql, calls } = makeFakeSql();
     await makeSelectRows(sql)(10);
     expect(flat(calls[0].text)).toMatch(
-      /WHERE w\.url IS NOT NULL AND \(\$(\d+)::text IS NULL OR w\.status = \$\d+\) ORDER BY w\.checked_at ASC NULLS FIRST/,
+      /WHERE w\.url IS NOT NULL AND \(\$(\d+)::text IS NULL OR w\.status = \$\d+\) ORDER BY \(w\.failure_count > 0 AND w\.status NOT IN \('unreachable', 'dead'\)\) DESC, w\.checked_at ASC NULLS FIRST LIMIT \$\d+/,
     );
     expect(calls[0].params).toEqual([null, null, 10]);
+  });
+
+  test('the rows it reads first are the ones the pass counts as second reads', async () => {
+    // A never-checked backlog a slice long would otherwise hold a second read back, the row listed all the while.
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(10);
+    const named = /w\.failure_count > 0 AND w\.status NOT IN \(([^)]*)\)/.exec(
+      flat(calls[0].text),
+    );
+    const off = (named?.[1] ?? '').split(', ').map((s) => s.replace(/'/g, ''));
+    expect(off).toEqual([...TAKEN_OFF]);
+    for (const status of [
+      'pending',
+      'verified',
+      'candidate',
+      'unreachable',
+      'none',
+      'dead',
+    ] as const) {
+      expect(awaitsSecondRead({ status, failureCount: 1 }), status).toBe(
+        !off.includes(status),
+      );
+      expect(awaitsSecondRead({ status, failureCount: 0 }), status).toBe(false);
+    }
   });
 
   test('set, only rows an earlier pass left in that status, still oldest-checked first', async () => {

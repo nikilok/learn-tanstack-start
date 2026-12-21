@@ -6,8 +6,8 @@
  * One bounded slice per run, ordered by `checked_at ASC NULLS FIRST`: a row
  * never checked sorts first, and every processed row is stamped, so the cursor
  * rotates through the table without needing to remember where it got to. The
- * one row left unstamped is one a first failed read left as it was: it stays
- * oldest, so the next run reads it first.
+ * one row left unstamped is one a first failed read left as it was: the
+ * selection reads such rows first, so its second read is the next run's.
  */
 
 import { hostNamer } from './company-naming.ts';
@@ -41,7 +41,7 @@ import type {
   RevalidateFailure,
   RevalidateResult,
 } from './revalidate.ts';
-import { proofPageToAsk, revalidate } from './revalidate.ts';
+import { awaitsSecondRead, proofPageToAsk, revalidate } from './revalidate.ts';
 
 /** Hostname of a URL, or '' when it will not parse. */
 function hostOf(url: string): string {
@@ -771,10 +771,7 @@ export async function sweepWebsites(
       }
       if (!result.checkedAt) summary.leftAfterOneFailure++;
       // A row an earlier pass left after one failed read: this is its second.
-      const secondRead =
-        row.failureCount > 0 &&
-        row.status !== 'unreachable' &&
-        row.status !== 'dead';
+      const secondRead = awaitsSecondRead(row);
       if (secondRead && result.live) summary.secondReadLive++;
       if (
         secondRead &&

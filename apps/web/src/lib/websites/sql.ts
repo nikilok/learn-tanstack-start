@@ -32,15 +32,26 @@ function daysOrNull(value: unknown): number | null {
 const AWAITS_SECOND_READ = `(w.failure_count > 0 AND w.status NOT IN (${TAKEN_OFF.map((status) => `'${status}'`).join(', ')}))`;
 
 /**
- * One bounded slice: rows that wait on their second read, then oldest-checked
- * first.
+ * The most rows of a slice that may wait on a second read: half. The other
+ * half is what lets a pass show its egress works, and what keeps the rotation
+ * moving when a slice's worth of sites fails twice: one origin serves hundreds
+ * of adjacent rows, and unbounded its rows could be every slice for good.
+ */
+export function secondReadCap(maxRows: number): number {
+  return Math.ceil(maxRows / 2);
+}
+
+/**
+ * One bounded slice: rows that wait on their second read, up to
+ * secondReadCap, then oldest-checked first.
  *
  * `checked_at ASC NULLS FIRST` makes a never-checked row sort ahead of every
  * checked one, so the first passes drain the backlog the importer created and
  * subsequent passes rotate through by age. A row one failed read left as it
  * was is taken ahead of them all: unstamped it is only the oldest checked row,
  * and a slice of never-checked rows would hold its second read back while it
- * stays listed. The pass reads the rows it takes this way last (sweep.ts).
+ * stays listed. The pass reads the rows it takes this way last (sweep.ts), and
+ * one beyond the cap waits its turn: it is not read as a row that does not wait.
  *
  * The postcode comes from the profile because it is the weaker corroboration
  * when the number is absent; a company we hold no address for simply skips
@@ -51,6 +62,15 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
   const status = selection.status ?? null;
   return async (maxRows: number): Promise<SweepRow[]> => {
     const rows = await sql`
+      WITH waiting AS (
+        SELECT w.company_number
+        FROM company_websites w
+        WHERE w.url IS NOT NULL
+          AND (${status}::text IS NULL OR w.status = ${status})
+          AND ${sql.unsafe(AWAITS_SECOND_READ)}
+        ORDER BY w.checked_at ASC NULLS FIRST
+        LIMIT ${secondReadCap(maxRows)}
+      )
       SELECT
         w.company_number,
         w.url,
@@ -77,6 +97,10 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         ON p.company_number = w.company_number
       WHERE w.url IS NOT NULL
         AND (${status}::text IS NULL OR w.status = ${status})
+        AND (
+          NOT ${sql.unsafe(AWAITS_SECOND_READ)}
+          OR w.company_number IN (SELECT company_number FROM waiting)
+        )
       ORDER BY ${sql.unsafe(AWAITS_SECOND_READ)} DESC, w.checked_at ASC NULLS FIRST
       LIMIT ${maxRows}
     `;

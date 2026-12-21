@@ -8,7 +8,12 @@ import { publishableWebsiteGate } from './publishable';
 import { awaitsSecondRead, revalidate, TAKEN_OFF } from './revalidate';
 import { sponsorNamesColumnFor, SPONSOR_NAMES_KEY } from './sponsor-names';
 import { SPONSOR_TOWNS_KEY, sponsorTownsColumnFor } from './sponsor-towns';
-import { makeApplyResult, makeCoverage, makeSelectRows } from './sql';
+import {
+  makeApplyResult,
+  makeCoverage,
+  makeSelectRows,
+  secondReadCap,
+} from './sql';
 import type { SweepRow } from './sweep';
 
 const dialect = new PgDialect();
@@ -110,13 +115,32 @@ describe('makeSelectRows: how long ago a pass verified the row', () => {
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 
+  /** The predicate that names a row waiting on its second read, as a pattern. */
+  const WAITS =
+    "\\(w\\.failure_count > 0 AND w\\.status NOT IN \\('unreachable', 'dead'\\)\\)";
+
   test('unset, the pass takes rows that wait on their second read, then every row by age', async () => {
     const { sql, calls } = makeFakeSql();
     await makeSelectRows(sql)(10);
     expect(flat(calls[0].text)).toMatch(
-      /WHERE w\.url IS NOT NULL AND \(\$(\d+)::text IS NULL OR w\.status = \$\d+\) ORDER BY \(w\.failure_count > 0 AND w\.status NOT IN \('unreachable', 'dead'\)\) DESC, w\.checked_at ASC NULLS FIRST LIMIT \$\d+/,
+      new RegExp(
+        `WHERE w\\.url IS NOT NULL AND \\(\\$\\d+::text IS NULL OR w\\.status = \\$\\d+\\) AND \\( NOT ${WAITS} OR w\\.company_number IN \\(SELECT company_number FROM waiting\\) \\) ORDER BY ${WAITS} DESC, w\\.checked_at ASC NULLS FIRST LIMIT \\$\\d+`,
+      ),
     );
-    expect(calls[0].params).toEqual([null, null, 10]);
+    expect(calls[0].params).toEqual([null, null, 5, null, null, 10]);
+  });
+
+  test('at most half a slice waits on a second read, the oldest of them, so every pass reads rows that do not', async () => {
+    // One origin serves hundreds of adjacent rows: unbounded, its rows failing twice could be every slice from then on.
+    expect([1, 2, 3, 25, 600].map(secondReadCap)).toEqual([1, 1, 2, 13, 300]);
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(600);
+    expect(flat(calls[0].text)).toMatch(
+      new RegExp(
+        `^ WITH waiting AS \\( SELECT w\\.company_number FROM company_websites w WHERE w\\.url IS NOT NULL AND \\(\\$1::text IS NULL OR w\\.status = \\$2\\) AND ${WAITS} ORDER BY w\\.checked_at ASC NULLS FIRST LIMIT \\$3 \\) SELECT `,
+      ),
+    );
+    expect(calls[0].params).toEqual([null, null, 300, null, null, 600]);
   });
 
   test('the rows it reads first are the ones the pass counts as second reads', async () => {
@@ -147,7 +171,7 @@ describe('makeSelectRows: one status', () => {
     for (const status of ['unreachable', 'dead'] as const) {
       const { sql, calls } = makeFakeSql();
       await makeSelectRows(sql, { status })(25);
-      expect(calls[0].params).toEqual([status, status, 25]);
+      expect(calls[0].params).toEqual([status, status, 13, status, status, 25]);
     }
   });
 });

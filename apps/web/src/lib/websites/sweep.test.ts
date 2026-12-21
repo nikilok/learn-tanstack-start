@@ -1,6 +1,7 @@
 import { describe, expect, setSystemTime, test } from 'bun:test';
 
 import type { RevalidateResult } from './revalidate.ts';
+import { awaitsSecondRead } from './revalidate.ts';
 import { pageShowsCompanyNumber } from './stated-numbers.ts';
 import type { FetchedPage, SweepConfig, SweepDeps, SweepRow } from './sweep.ts';
 import {
@@ -2822,19 +2823,79 @@ describe('a site whose read fails once', () => {
     ]);
   });
 
-  test('a host that answers with a refusal is no homepage answered: a second read it fails is held all the same', async () => {
-    const h = harness({
-      rows: slice(2, 0),
-      fetchSite: async (url) => ({
-        ok: false,
-        reason: 'http_error',
-        status: 403,
-        attemptedUrl: url,
-      }),
-    });
-    const summary = await sweepWebsites(config(), h.deps);
-    expect(summary).toMatchObject({ secondReadHeld: 2, secondReadFailed: 0 });
-    expect(h.applied).toEqual([]);
+  test.each([403, 404, 500])(
+    'a host that answers %i has answered: its second failure is the site’s, and is written whatever else has answered',
+    async (status) => {
+      // One origin serves hundreds of adjacent rows: held, a slice of them refusing twice would be every slice from then on.
+      const h = harness({
+        rows: slice(3, 0),
+        fetchSite: async (url) => ({
+          ok: false,
+          reason: 'http_error',
+          status,
+          attemptedUrl: url,
+        }),
+      });
+      const summary = await sweepWebsites(config(), h.deps);
+      expect(summary).toMatchObject({
+        secondReadHeld: 0,
+        secondReadFailed: 3,
+        updated: 3,
+      });
+      expect(written(h)).toEqual([
+        ['unreachable', 2, true],
+        ['unreachable', 2, true],
+        ['unreachable', 2, true],
+      ]);
+    },
+  );
+
+  test('a slice’s worth of second reads that never answer does not keep a pass from the rest', async () => {
+    // The table as the selection reads it: second reads first, up to half the slice, then the oldest of the rest.
+    type Stored = SweepRow & { checked: number };
+    const table: Stored[] = [
+      ...slice(10, 0).map((r, i) => ({ ...r, checked: i })),
+      ...slice(0, 12).map((r, i) => ({ ...r, checked: 100 + i })),
+    ];
+    let clock = 1000;
+    const waits = (r: SweepRow) => awaitsSecondRead(r);
+    const selectRows = async (maxRows: number) => {
+      const byAge = [...table].sort((a, b) => a.checked - b.checked);
+      const waiting = byAge.filter(waits).slice(0, Math.ceil(maxRows / 2));
+      const rest = byAge.filter((r) => !waits(r));
+      return [...waiting, ...rest].slice(0, maxRows);
+    };
+    const read: string[][] = [];
+    for (let pass = 0; pass < 4; pass++) {
+      const seen: string[] = [];
+      const h = harness({
+        selectRows,
+        fetchSite: async (url) => {
+          seen.push(url.includes('//waiting') ? 'w' : 'f');
+          return url.includes('//waiting') ? noAnswer(url) : live(url);
+        },
+        applyResult: async (r, result) => {
+          const stored = table.find((s) => s.companyNumber === r.companyNumber);
+          if (!stored) return false;
+          stored.status = result.status;
+          stored.failureCount = result.failureCount;
+          if (result.checkedAt) stored.checked = clock++;
+          return true;
+        },
+      });
+      const summary = await sweepWebsites(config({ maxRows: 6 }), h.deps);
+      expect(summary.systemicAbort, `pass ${pass}`).toBe(false);
+      read.push(seen);
+    }
+    // Every pass reads rows that do not wait, first, and takes three second reads off after them.
+    expect(read.map((seen) => seen.join(''))).toEqual([
+      'fffwww',
+      'fffwww',
+      'fffwww',
+      'fffffw',
+    ]);
+    expect(table.filter(waits)).toEqual([]);
+    expect(table.filter((r) => r.status === 'unreachable')).toHaveLength(10);
   });
 
   test('a held second read says so in an operator’s log', async () => {

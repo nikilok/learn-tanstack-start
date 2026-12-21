@@ -188,7 +188,7 @@ export type SweepSummary = {
   relisted: number;
   /** Rows a first failed read left as they were, for the next pass to read first. */
   leftAfterOneFailure: number;
-  /** Rows an earlier pass left that way, read again: those that answered, those that failed again and came off, and those that failed again before any homepage had answered in the pass, left waiting and unwritten. */
+  /** Rows an earlier pass left that way, read again: those that answered, those that failed again and came off, and those whose host gave no answer before any homepage had answered in the pass, left waiting and unwritten. */
   secondReadLive: number;
   secondReadFailed: number;
   secondReadHeld: number;
@@ -788,10 +788,12 @@ export async function sweepWebsites(
       // A row an earlier pass left after one failed read: this is its second.
       const secondRead = awaitsSecondRead(row);
       const failedAgain = secondRead && TAKEN_OFF.includes(result.status);
-      // A pass no homepage has answered cannot tell a site that has gone from
-      // its own egress failing, so it confirms nothing: the row is left
-      // waiting, unwritten, for a pass that can.
-      const held = failedAgain && homepagesAnswered === 0;
+      // A pass no homepage has answered cannot tell a site that gave no answer
+      // from its own egress failing, so it confirms no such failure: the row
+      // is left waiting, unwritten, for a pass that can. A host that answered
+      // and refused has answered: that failure is the site's, and is written.
+      const held =
+        failedAgain && !result.hostAnswered && homepagesAnswered === 0;
       if (secondRead && result.live) summary.secondReadLive++;
       if (failedAgain && !held) summary.secondReadFailed++;
       if (held) summary.secondReadHeld++;

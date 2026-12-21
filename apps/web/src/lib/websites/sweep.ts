@@ -5,7 +5,10 @@
  *
  * One bounded slice per run, ordered by `checked_at ASC NULLS FIRST`: a row
  * never checked sorts first, and every processed row is stamped, so the cursor
- * rotates through the table without needing to remember where it got to.
+ * rotates through the table without needing to remember where it got to. The
+ * one row left unstamped is one a first failed read left as it was: the
+ * selection takes such rows first, so its second read is the next run's, and
+ * the run reads them last, once the rest of the slice has shown its egress works.
  */
 
 import { hostNamer } from './company-naming.ts';
@@ -39,7 +42,12 @@ import type {
   RevalidateFailure,
   RevalidateResult,
 } from './revalidate.ts';
-import { proofPageToAsk, revalidate } from './revalidate.ts';
+import {
+  awaitsSecondRead,
+  proofPageToAsk,
+  revalidate,
+  TAKEN_OFF,
+} from './revalidate.ts';
 
 /** Hostname of a URL, or '' when it will not parse. */
 function hostOf(url: string): string {
@@ -178,10 +186,35 @@ export type SweepSummary = {
   /** Of those, listed rows left as they were on a proof that still stands, and rows an operator's pass put back. */
   keptOnEarlierProof: number;
   relisted: number;
+  /** Rows a first failed read left as they were, for the next pass to read first. */
+  leftAfterOneFailure: number;
+  /** Rows an earlier pass left that way, read again: those that answered, those that failed again and came off, and those whose host gave no answer before any homepage had answered in the pass, left waiting and unwritten. */
+  secondReadLive: number;
+  secondReadFailed: number;
+  secondReadHeld: number;
+  /** Failed reads by kind (failureKind), whatever became of their rows. */
+  failedBy: Record<string, number>;
   errored: number;
   /** Set when the run stopped early because nothing was reachable. */
   systemicAbort: boolean;
 };
+
+/** A failed read's kind: the fetcher's reason, and for an HTTP error its status. */
+function failureKind(failed: { reason: string; status?: number }): string {
+  return failed.reason === 'http_error' && failed.status !== undefined
+    ? `http_${failed.status}`
+    : failed.reason;
+}
+
+/** A run's failed reads as one line of counts, most frequent kind first. */
+export function describeFailures(failedBy: Record<string, number>): string {
+  const kinds = Object.entries(failedBy).sort(
+    ([a, m], [b, n]) => n - m || a.localeCompare(b),
+  );
+  return kinds.length === 0
+    ? 'none'
+    : kinds.map(([kind, count]) => `${kind} ${count}`).join(', ');
+}
 
 /**
  * Consecutive unreachable rows, with no success at all, before the run stops.
@@ -580,6 +613,11 @@ export async function sweepWebsites(
     challenged: 0,
     keptOnEarlierProof: 0,
     relisted: 0,
+    leftAfterOneFailure: 0,
+    secondReadLive: 0,
+    secondReadFailed: 0,
+    secondReadHeld: 0,
+    failedBy: {},
     errored: 0,
     systemicAbort: false,
   };
@@ -587,8 +625,15 @@ export async function sweepWebsites(
   // Homepages that answered, whatever became of their rows: what the stop for broken egress reads.
   let homepagesAnswered = 0;
 
-  const rows = await deps.selectRows(config.maxRows);
-  summary.selected = rows.length;
+  const selected = await deps.selectRows(config.maxRows);
+  summary.selected = selected.length;
+  // Second reads go last. At the head, a run of them failing reads as broken
+  // egress and stops a pass that could reach every row behind them. By the
+  // time a pass reaches them, its other rows have shown whether it can read.
+  const rows = [
+    ...selected.filter((row) => !awaitsSecondRead(row)),
+    ...selected.filter((row) => awaitsSecondRead(row)),
+  ];
 
   for (const [index, row] of rows.entries()) {
     if (index > 0) await deps.sleep(config.delayMs);
@@ -735,6 +780,23 @@ export async function sweepWebsites(
       if (!fetched.ok && fetched.challenged) summary.challenged++;
       if (result.earlierProof === 'kept') summary.keptOnEarlierProof++;
       if (result.earlierProof === 'relisted') summary.relisted++;
+      if (!fetched.ok) {
+        const kind = failureKind(fetched);
+        summary.failedBy[kind] = (summary.failedBy[kind] ?? 0) + 1;
+      }
+      if (!result.checkedAt) summary.leftAfterOneFailure++;
+      // A row an earlier pass left after one failed read: this is its second.
+      const secondRead = awaitsSecondRead(row);
+      const failedAgain = secondRead && TAKEN_OFF.includes(result.status);
+      // A pass no homepage has answered cannot tell a site that gave no answer
+      // from its own egress failing, so it confirms no such failure: the row
+      // is left waiting, unwritten, for a pass that can. A host that answered
+      // and refused has answered: that failure is the site's, and is written.
+      const held =
+        failedAgain && !result.hostAnswered && homepagesAnswered === 0;
+      if (secondRead && result.live) summary.secondReadLive++;
+      if (failedAgain && !held) summary.secondReadFailed++;
+      if (held) summary.secondReadHeld++;
 
       if (result.live) {
         summary.live++;
@@ -747,10 +809,13 @@ export async function sweepWebsites(
         // one origin blocking us aborted the whole nightly slice and red-failed
         // the job with a diagnosis pointing at our network.
         failureStreak = 0;
-      } else {
+      } else if (!secondRead) {
+        // A second read is of a site that failed once already: a run of them
+        // failing says nothing new about our egress. Counted, the oldest of a
+        // slice of second reads could stop every pass before it wrote a row.
         failureStreak++;
       }
-      if (result.status === 'dead') summary.dead++;
+      if (result.status === 'dead' && !held) summary.dead++;
       if (!fetched.ok && fetched.reason === 'blocked_by_robots') {
         summary.robotsBlocked++;
       }
@@ -788,7 +853,7 @@ export async function sweepWebsites(
 
       if (config.logRows) {
         deps.log(
-          `  ${config.dryRun ? '[dry] ' : ''}${row.companyNumber} ${row.url} — ${result.note}`,
+          `  ${config.dryRun ? '[dry] ' : ''}${row.companyNumber} ${row.url} — ${result.note}${held ? '; not written: no homepage has answered in this pass' : ''}`,
         );
       }
 
@@ -798,7 +863,7 @@ export async function sweepWebsites(
         );
       }
 
-      if (config.dryRun) {
+      if (config.dryRun || held) {
         if (abort) break;
         continue;
       }

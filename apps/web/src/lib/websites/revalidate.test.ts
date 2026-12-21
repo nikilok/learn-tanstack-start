@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { RevalidateInput } from './revalidate.ts';
 import {
   DEAD_AFTER_FAILURES,
+  HIDE_AFTER_FAILURES,
   mergeRevalidation,
   PROOF_STANDS_DAYS,
   proofPageToAsk,
@@ -97,15 +98,88 @@ describe('revalidate — live pages', () => {
 });
 
 describe('revalidate — failures', () => {
-  test('one failure does not kill a row, but does un-render it', () => {
-    // A timeout or a certificate renewal looks identical to a dead domain at
-    // the moment it happens, so the row is not written off. It must still stop
-    // rendering: checked_at is stamped on every pass, so a failed row left as
-    // `verified` would satisfy the render gate and publish an unreachable link.
+  test('one failure leaves a row as it was, counted and not stamped as checked', () => {
+    // December 2026: of 1,150 rows one failed read had taken off, 708 answered a second read.
+    // A timeout looks identical to a dead domain at the moment it happens, so
+    // the row keeps the status an earlier pass gave it. Nothing was read, so
+    // nothing is stamped: the row stays oldest and the next pass reads it first.
     const r = revalidate(input({ outcome: { ok: false, reason: 'timeout' } }));
-    expect(r.status).toBe('unreachable');
-    expect(r.failureCount).toBe(1);
-    expect(r.checkedAt).toBe(true);
+    expect(r).toMatchObject({
+      status: 'verified',
+      evidence: 'registry',
+      failureCount: 1,
+      checkedAt: false,
+      verified: false,
+      live: false,
+    });
+    expect(r.note).toContain('left as it was');
+  });
+
+  test('a second failure in a row takes it off, stamped', () => {
+    // Stamped as `verified` it would render on a read that never happened.
+    const r = revalidate(
+      input({
+        failureCount: HIDE_AFTER_FAILURES - 1,
+        outcome: { ok: false, reason: 'timeout' },
+      }),
+    );
+    expect(r).toMatchObject({
+      status: 'unreachable',
+      failureCount: HIDE_AFTER_FAILURES,
+      checkedAt: true,
+      verified: false,
+      live: false,
+    });
+  });
+
+  test('every status an earlier pass left is kept through one failure, and only one', () => {
+    for (const status of [
+      'verified',
+      'candidate',
+      'pending',
+      'none',
+    ] as const) {
+      const outcome = { ok: false, reason: 'timeout' } as const;
+      const first = revalidate(input({ status, outcome }));
+      expect(first, status).toMatchObject({ status, checkedAt: false });
+      const second = revalidate(
+        input({ status, failureCount: first.failureCount, outcome }),
+      );
+      expect(second, status).toMatchObject({
+        status: 'unreachable',
+        checkedAt: true,
+      });
+    }
+  });
+
+  test('a row already taken off is never left as it was: its failures stay stamped', () => {
+    const outcome = { ok: false, reason: 'timeout' } as const;
+    // The count of a row an earlier rule took off at its first failure.
+    expect(
+      revalidate(input({ status: 'unreachable', failureCount: 1, outcome })),
+    ).toMatchObject({
+      status: 'unreachable',
+      failureCount: 2,
+      checkedAt: true,
+    });
+    expect(
+      revalidate(input({ status: 'unreachable', failureCount: 2, outcome })),
+    ).toMatchObject({ status: 'dead', failureCount: 3, checkedAt: true });
+    // Nor does a failed read ever call a dead row anything else.
+    for (const failureCount of [0, 1, 2, 7]) {
+      expect(
+        revalidate(input({ status: 'dead', failureCount, outcome })),
+      ).toMatchObject({ status: 'dead', checkedAt: true });
+    }
+  });
+
+  test('a read that answers clears a failure counted against a listed row', () => {
+    const r = revalidate(input({ failureCount: 1 }));
+    expect(r).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+      checkedAt: true,
+    });
   });
 
   test('an unreachable row returns to verified as soon as it answers', () => {
@@ -203,11 +277,17 @@ describe('revalidate — hosts that answered but were not read', () => {
     },
   ];
 
-  test('none of them may render, because none of them read the url', () => {
+  test('none of them is stamped as read, because none of them read the url', () => {
     for (const u of unread) {
-      const r = revalidate(input({ outcome: u.outcome }));
-      expect(r.status, u.label).not.toBe('verified');
-      expect(r.verified, u.label).toBe(false);
+      // A row never read stays unstamped, so it cannot render.
+      const first = revalidate(input({ outcome: u.outcome }));
+      expect(first.checkedAt, u.label).toBe(false);
+      expect(first.verified, u.label).toBe(false);
+      // The pass that stamps it takes it off.
+      const second = revalidate(input({ failureCount: 1, outcome: u.outcome }));
+      expect(second.checkedAt, u.label).toBe(true);
+      expect(second.status, u.label).not.toBe('verified');
+      expect(second.verified, u.label).toBe(false);
     }
   });
 
@@ -216,7 +296,18 @@ describe('revalidate — hosts that answered but were not read', () => {
       const first = revalidate(input({ outcome: u.outcome }));
       expect(first.failureCount, u.label).toBe(1);
       const second = revalidate(input({ failureCount: 1, outcome: u.outcome }));
-      expect(second.status, u.label).toBe('dead');
+      expect(second, u.label).toMatchObject({
+        status: 'unreachable',
+        failureCount: 2,
+      });
+      const third = revalidate(
+        input({
+          status: second.status,
+          failureCount: second.failureCount,
+          outcome: u.outcome,
+        }),
+      );
+      expect(third.status, u.label).toBe('dead');
     }
   });
 
@@ -236,11 +327,12 @@ describe('revalidate — hosts that answered but were not read', () => {
   test('a 404 is not dressed up as an answer', () => {
     // The page is genuinely gone, which for a stored franchise path is exactly
     // the broken link the sweep exists to find.
-    const r = revalidate(
-      input({ outcome: { ok: false, reason: 'http_error', status: 404 } }),
+    const outcome = { ok: false, reason: 'http_error', status: 404 } as const;
+    const first = revalidate(input({ outcome }));
+    expect(first).toMatchObject({ live: false, failureCount: 1 });
+    expect(revalidate(input({ failureCount: 1, outcome })).status).toBe(
+      'unreachable',
     );
-    expect(r.status).toBe('unreachable');
-    expect(r.failureCount).toBe(1);
   });
 
   test('any of them recovers the moment a real fetch succeeds', () => {
@@ -490,7 +582,7 @@ describe('a confirmation found beyond the homepage is re-read, not assumed', () 
       confirmation: 'holds',
       outcome: { ok: false, reason: 'timeout' },
     });
-    expect(failed.status).toBe('unreachable');
+    expect(failed).toMatchObject({ live: false, failureCount: 1 });
     expect(failed.evidence).toBe('registry_confirmed');
   });
 
@@ -532,23 +624,31 @@ describe('a name_and_place row is held while its proof is gone, never demoted', 
     }
   });
 
-  test('a held row a failed fetch interrupted is not published by a pass that cannot read its proof', () => {
-    // Held, then a timeout overwrote the hold with `unreachable`.
+  test('a held row failed fetches interrupted is not published by a pass that cannot read its proof', () => {
+    // Held, then one timeout leaves the hold and a second overwrites it with `unreachable`.
     const held = live({ nameAndPlace: 'gone' });
-    const failed = revalidate(
+    const outcome = { ok: false, reason: 'timeout' } as const;
+    const once = revalidate(
+      input({ evidence: 'name_and_place', status: held.status, outcome }),
+    );
+    expect(once.status).toBe('candidate');
+    const twice = revalidate(
       input({
         evidence: 'name_and_place',
-        status: held.status,
-        outcome: { ok: false, reason: 'timeout' },
+        status: once.status,
+        failureCount: once.failureCount,
+        outcome,
       }),
     );
-    expect(failed.status).toBe('unreachable');
-    expect(
-      live({ nameAndPlace: 'unknown', status: failed.status }).status,
-    ).toBe('candidate');
-    expect(live({ nameAndPlace: 'holds', status: failed.status }).status).toBe(
-      'verified',
-    );
+    expect(twice.status).toBe('unreachable');
+    for (const failed of [once, twice]) {
+      expect(
+        live({ nameAndPlace: 'unknown', status: failed.status }).status,
+      ).toBe('candidate');
+      expect(
+        live({ nameAndPlace: 'holds', status: failed.status }).status,
+      ).toBe('verified');
+    }
   });
 
   test('holding, it keeps the page the proof was read on', () => {
@@ -748,24 +848,35 @@ describe('a reviewed row is swept as an assessed one is', () => {
     }
   });
 
-  test('a site that stops answering comes off at once and is written off on the second failure', () => {
+  test('a site that stops answering stays listed through one failed read, comes off at the second and is written off at the third', () => {
     const outcome = { ok: false, reason: 'timeout' } as const;
     const first = revalidate(input({ evidence: 'reviewed', outcome }));
     expect(first).toMatchObject({
-      status: 'unreachable',
+      status: 'verified',
       evidence: 'reviewed',
       confidence: '0.800',
       failureCount: 1,
+      checkedAt: false,
     });
     const second = revalidate(
+      input({ evidence: 'reviewed', failureCount: 1, outcome }),
+    );
+    expect(second).toMatchObject({
+      status: 'unreachable',
+      evidence: 'reviewed',
+      confidence: '0.800',
+      failureCount: 2,
+      checkedAt: true,
+    });
+    const third = revalidate(
       input({
         evidence: 'reviewed',
         status: 'unreachable',
-        failureCount: 1,
+        failureCount: 2,
         outcome,
       }),
     );
-    expect(second).toMatchObject({ status: 'dead', evidence: 'reviewed' });
+    expect(third).toMatchObject({ status: 'dead', evidence: 'reviewed' });
   });
 });
 
@@ -934,6 +1045,13 @@ describe('a site that answers our crawler with a challenge', () => {
       proofPage: `${home}/terms`,
       ...over,
     });
+  /** A listed row's failed read that the rule does not keep: counted like any first failure, the row not stamped as checked. */
+  const countedNotKept = {
+    status: 'verified',
+    failureCount: 1,
+    checkedAt: false,
+    live: false,
+  } as const;
 
   test('a listed row is left as it was: listed, unstamped, its tier and address kept', () => {
     const r = revalidate(proved());
@@ -968,8 +1086,19 @@ describe('a site that answers our crawler with a challenge', () => {
       ...stored,
       status: 'verified',
       failureCount: 0,
+      stampCheckedAt: true,
       bumpVerifiedAt: false,
       clearVerifiedAt: false,
+    });
+  });
+
+  test('kept, a failure an earlier pass counted against it is cleared: its site stands', () => {
+    const r = revalidate(proved({ failureCount: 1 }));
+    expect(r).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+      earlierProof: 'kept',
+      checkedAt: true,
     });
   });
 
@@ -989,8 +1118,14 @@ describe('a site that answers our crawler with a challenge', () => {
 
   test('a bare registry row does not: nothing was read on its site', () => {
     const r = revalidate(proved({ evidence: 'registry' }));
-    expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    expect(r).toMatchObject(countedNotKept);
     expect(r.earlierProof).toBeUndefined();
+    // So a second challenge takes it off, where a proved row would be kept again.
+    const second = revalidate(
+      proved({ evidence: 'registry', failureCount: r.failureCount }),
+    );
+    expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+    expect(second.earlierProof).toBeUndefined();
   });
 
   test.each([401, 403, 429, 503])(
@@ -1005,7 +1140,7 @@ describe('a site that answers our crawler with a challenge', () => {
     'a page that is gone or broken is no challenge, whatever its text says: %p',
     (status) => {
       const r = revalidate(proved({ outcome: { ...challenge, status } }));
-      expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+      expect(r).toMatchObject(countedNotKept);
       expect(r.earlierProof).toBeUndefined();
     },
   );
@@ -1022,7 +1157,7 @@ describe('a site that answers our crawler with a challenge', () => {
     (proofPage) => {
       for (const evidence of ['crn_on_page', 'reviewed', 'assessed'] as const) {
         const r = revalidate(proved({ evidence, proofPage }));
-        expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+        expect(r).toMatchObject(countedNotKept);
         expect(r.earlierProof).toBeUndefined();
       }
     },
@@ -1035,9 +1170,14 @@ describe('a site that answers our crawler with a challenge', () => {
 
   test('a refusal that names no challenge still fails: an emptied host sends the same', () => {
     for (const challenged of [false, undefined]) {
-      const r = revalidate(proved({ outcome: { ...challenge, challenged } }));
-      expect(r).toMatchObject({ status: 'unreachable', failureCount: 1 });
+      const outcome = { ...challenge, challenged };
+      const r = revalidate(proved({ outcome }));
+      expect(r).toMatchObject(countedNotKept);
       expect(r.earlierProof).toBeUndefined();
+      // The second such refusal takes the row off.
+      expect(
+        revalidate(proved({ outcome, failureCount: r.failureCount })),
+      ).toMatchObject({ status: 'unreachable', failureCount: 2 });
     }
   });
 
@@ -1053,27 +1193,32 @@ describe('a site that answers our crawler with a challenge', () => {
     const r = revalidate(
       proved({ outcome: { ok: false, reason, challenged: true } }),
     );
-    expect(r.status).toBe('unreachable');
+    expect(r).toMatchObject(countedNotKept);
+    expect(r.earlierProof).toBeUndefined();
     // Nor with a status a challenge comes with.
     const withStatus = revalidate(
       proved({ outcome: { ok: false, reason, status: 403, challenged: true } }),
     );
-    expect(withStatus.status).toBe('unreachable');
+    expect(withStatus).toMatchObject(countedNotKept);
+    expect(withStatus.earlierProof).toBeUndefined();
   });
 
   test('the proof stands for PROOF_STANDS_DAYS and not a day longer, so nothing is immortal', () => {
     expect(
-      revalidate(proved({ verifiedDaysAgo: PROOF_STANDS_DAYS })).status,
-    ).toBe('verified');
+      revalidate(proved({ verifiedDaysAgo: PROOF_STANDS_DAYS })),
+    ).toMatchObject({ status: 'verified', earlierProof: 'kept' });
     const late = proved({ verifiedDaysAgo: PROOF_STANDS_DAYS + 0.01 });
     const first = revalidate(late);
-    expect(first).toMatchObject({ status: 'unreachable', failureCount: 1 });
-    const second = revalidate({
+    expect(first).toMatchObject(countedNotKept);
+    expect(first.earlierProof).toBeUndefined();
+    const second = revalidate({ ...late, failureCount: first.failureCount });
+    expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+    const third = revalidate({
       ...late,
-      status: first.status,
-      failureCount: first.failureCount,
+      status: second.status,
+      failureCount: second.failureCount,
     });
-    expect(second.status).toBe('dead');
+    expect(third.status).toBe('dead');
   });
 
   test('a proof no pass has dated stands on nothing', () => {
@@ -1084,17 +1229,17 @@ describe('a site that answers our crawler with a challenge', () => {
       -1,
       Number.POSITIVE_INFINITY,
     ]) {
-      expect(revalidate(proved({ verifiedDaysAgo })).status).toBe(
-        'unreachable',
-      );
+      const r = revalidate(proved({ verifiedDaysAgo }));
+      expect(r).toMatchObject(countedNotKept);
+      expect(r.earlierProof).toBeUndefined();
     }
   });
 
   test('a row an earlier pass took off stays off', () => {
     const unreachable = revalidate(
-      proved({ status: 'unreachable', failureCount: 1 }),
+      proved({ status: 'unreachable', failureCount: 2 }),
     );
-    expect(unreachable).toMatchObject({ status: 'dead', failureCount: 2 });
+    expect(unreachable).toMatchObject({ status: 'dead', failureCount: 3 });
     const dead = revalidate(proved({ status: 'dead', failureCount: 4 }));
     expect(dead).toMatchObject({ status: 'dead', failureCount: 5 });
   });
@@ -1252,25 +1397,31 @@ describe('an operator’s pass that puts challenged rows back', () => {
       held,
     );
     expect(written.clearVerifiedAt).toBe(true);
-    // A later pass times out, then an operator's pass meets a challenge: no date, so nothing to stand on.
-    const failed = revalidate(
-      input({
-        ...site,
-        status: 'candidate',
-        outcome: { ok: false, reason: 'timeout' },
-        verifiedDaysAgo: null,
-      }),
-    );
-    expect(failed).toMatchObject({ status: 'unreachable', failureCount: 1 });
+    // Two later passes time out, then an operator's pass meets a challenge: no date, so nothing to stand on.
+    const timedOut = (failureCount: number) =>
+      revalidate(
+        input({
+          ...site,
+          status: 'candidate',
+          failureCount,
+          outcome: { ok: false, reason: 'timeout' },
+          verifiedDaysAgo: null,
+        }),
+      );
+    expect(timedOut(0)).toMatchObject({ status: 'candidate', failureCount: 1 });
+    expect(timedOut(1)).toMatchObject({
+      status: 'unreachable',
+      failureCount: 2,
+    });
     const operators = revalidate(
       takenOff({
         ...site,
         status: 'unreachable',
-        failureCount: 1,
+        failureCount: 2,
         verifiedDaysAgo: null,
       }),
     );
-    expect(operators).toMatchObject({ status: 'dead', failureCount: 2 });
+    expect(operators).toMatchObject({ status: 'dead', failureCount: 3 });
     expect(operators.earlierProof).toBeUndefined();
   });
 

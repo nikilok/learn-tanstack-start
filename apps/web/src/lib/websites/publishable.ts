@@ -305,15 +305,15 @@ export function publishableWebsiteGate({
  * States whose company still OWNS its extracted answers — deliberately ONE
  * notch wider than the render gate.
  *
- * The revalidation sweep flips a `verified` row to `unreachable` after a
- * SINGLE failed fetch (revalidate.ts: "ONE failure path"), and
+ * The revalidation sweep flips a `verified` row to `unreachable` after two
+ * failed fetches in a row (revalidate.ts: "ONE failure path"), and
  * schema.ts documents that state as transient — "returns to `verified` on the
  * next pass that answers". The render gate correctly stops showing the link
  * during that blip. But the profiles corpus must NOT archive-and-delete a
- * company's whole answer set over one bad night, then re-extract it at Gemma
+ * company's whole answer set over one bad day, then re-extract it at Gemma
  * cost when the status self-heals. So retention tolerates `unreachable` and
- * fires only on genuine loss: `dead` (written off after two consecutive
- * failures), `none`/`candidate`, an evidence demotion below the publishable
+ * fires only on genuine loss: `dead` (written off at the failure after that,
+ * a rotation later), `none`/`candidate`, an evidence demotion below the publishable
  * tiers, a postcode share above the limit on a host that does not name the
  * company, or a null URL. A stalled sweep is no loss, so the named-host,
  * assessed and reviewed arms keep their rows here however long ago their last

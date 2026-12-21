@@ -9,7 +9,7 @@ import { sql as raw } from 'drizzle-orm';
 
 import { publishableWebsiteGate } from './publishable.ts';
 import type { RevalidateResult } from './revalidate.ts';
-import { mergeRevalidation } from './revalidate.ts';
+import { mergeRevalidation, TAKEN_OFF } from './revalidate.ts';
 import { sponsorNamesColumnFor, sponsorNamesOf } from './sponsor-names.ts';
 import { sponsorTownsColumnFor, sponsorTownsOf } from './sponsor-towns.ts';
 import type { SweepRow } from './sweep.ts';
@@ -28,20 +28,51 @@ function daysOrNull(value: unknown): number | null {
   return Number.isFinite(days) ? days : null;
 }
 
+/** awaitsSecondRead as the selection reads it off a row, built from the same statuses. */
+const AWAITS_SECOND_READ = `(w.failure_count > 0 AND w.status NOT IN (${TAKEN_OFF.map((status) => `'${status}'`).join(', ')}))`;
+
 /**
- * One bounded slice, oldest-checked first.
+ * The most rows of a slice that may wait on a second read: half, rounded
+ * down, so a slice of any size holds a row that does not wait and a slice of
+ * one takes none that do. The other half is what lets a pass show its egress
+ * works, and what keeps the rotation moving when a slice's worth of sites
+ * fails twice: one origin serves hundreds of adjacent rows, and unbounded its
+ * rows could be every slice for good.
+ */
+export function secondReadCap(maxRows: number): number {
+  return Math.floor(maxRows / 2);
+}
+
+/**
+ * One bounded slice: rows that wait on their second read, up to
+ * secondReadCap, then oldest-checked first.
  *
  * `checked_at ASC NULLS FIRST` makes a never-checked row sort ahead of every
  * checked one, so the first passes drain the backlog the importer created and
- * subsequent passes rotate through by age. The postcode comes from the profile
- * because it is the weaker corroboration when the number is absent; a company
- * we hold no address for simply skips that check. The names and places are
- * what a `name_and_place` row's re-check reads.
+ * subsequent passes rotate through by age. A row one failed read left as it
+ * was is taken ahead of them all: unstamped it is only the oldest checked row,
+ * and a slice of never-checked rows would hold its second read back while it
+ * stays listed. The pass reads the rows it takes this way last (sweep.ts), and
+ * one beyond the cap waits its turn: it is not read as a row that does not wait.
+ *
+ * The postcode comes from the profile because it is the weaker corroboration
+ * when the number is absent; a company we hold no address for simply skips
+ * that check. The names and places are what a `name_and_place` row's re-check
+ * reads.
  */
 export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
   const status = selection.status ?? null;
   return async (maxRows: number): Promise<SweepRow[]> => {
     const rows = await sql`
+      WITH waiting AS (
+        SELECT w.company_number
+        FROM company_websites w
+        WHERE w.url IS NOT NULL
+          AND (${status}::text IS NULL OR w.status = ${status})
+          AND ${sql.unsafe(AWAITS_SECOND_READ)}
+        ORDER BY w.checked_at ASC NULLS FIRST
+        LIMIT ${secondReadCap(maxRows)}
+      )
       SELECT
         w.company_number,
         w.url,
@@ -51,7 +82,7 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         w.evidence_url,
         w.confidence,
         -- "Have we ever completed a SUCCESSFUL pass", not "is checked_at set".
-        -- checked_at is stamped on failures too, so keying off it alone meant a
+        -- checked_at is stamped on failures too, from a row's second, so keying off it alone meant a
         -- row whose first night timed out was excluded from disclosure probing
         -- forever, having never actually been probed once.
         (w.checked_at IS NOT NULL
@@ -68,7 +99,11 @@ export function makeSelectRows(sql: Sql, selection: SweepSelection = {}) {
         ON p.company_number = w.company_number
       WHERE w.url IS NOT NULL
         AND (${status}::text IS NULL OR w.status = ${status})
-      ORDER BY w.checked_at ASC NULLS FIRST
+        AND (
+          NOT ${sql.unsafe(AWAITS_SECOND_READ)}
+          OR w.company_number IN (SELECT company_number FROM waiting)
+        )
+      ORDER BY ${sql.unsafe(AWAITS_SECOND_READ)} DESC, w.checked_at ASC NULLS FIRST
       LIMIT ${maxRows}
     `;
     return rows.map((r) => ({
@@ -123,7 +158,7 @@ export function makeApplyResult(sql: Sql) {
         evidence_url  = ${next.evidenceUrl},
         confidence    = ${next.confidence}::numeric,
         failure_count = ${next.failureCount},
-        checked_at    = now(),
+        checked_at    = CASE WHEN ${next.stampCheckedAt} THEN now() ELSE checked_at END,
         verified_at   = CASE
           WHEN ${next.bumpVerifiedAt} THEN now()
           WHEN ${next.clearVerifiedAt} THEN NULL

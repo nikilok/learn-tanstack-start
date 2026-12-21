@@ -5,10 +5,15 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 
 import { makeFakeSql } from './fake-sql';
 import { publishableWebsiteGate } from './publishable';
-import { revalidate } from './revalidate';
+import { awaitsSecondRead, revalidate, TAKEN_OFF } from './revalidate';
 import { sponsorNamesColumnFor, SPONSOR_NAMES_KEY } from './sponsor-names';
 import { SPONSOR_TOWNS_KEY, sponsorTownsColumnFor } from './sponsor-towns';
-import { makeApplyResult, makeCoverage, makeSelectRows } from './sql';
+import {
+  makeApplyResult,
+  makeCoverage,
+  makeSelectRows,
+  secondReadCap,
+} from './sql';
 import type { SweepRow } from './sweep';
 
 const dialect = new PgDialect();
@@ -110,20 +115,74 @@ describe('makeSelectRows: how long ago a pass verified the row', () => {
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 
-  test('unset, the pass takes every row by age', async () => {
+  /** The predicate that names a row waiting on its second read, as a pattern. */
+  const WAITS =
+    "\\(w\\.failure_count > 0 AND w\\.status NOT IN \\('unreachable', 'dead'\\)\\)";
+
+  test('unset, the pass takes rows that wait on their second read, then every row by age', async () => {
     const { sql, calls } = makeFakeSql();
     await makeSelectRows(sql)(10);
     expect(flat(calls[0].text)).toMatch(
-      /WHERE w\.url IS NOT NULL AND \(\$(\d+)::text IS NULL OR w\.status = \$\d+\) ORDER BY w\.checked_at ASC NULLS FIRST/,
+      new RegExp(
+        `WHERE w\\.url IS NOT NULL AND \\(\\$\\d+::text IS NULL OR w\\.status = \\$\\d+\\) AND \\( NOT ${WAITS} OR w\\.company_number IN \\(SELECT company_number FROM waiting\\) \\) ORDER BY ${WAITS} DESC, w\\.checked_at ASC NULLS FIRST LIMIT \\$\\d+`,
+      ),
     );
-    expect(calls[0].params).toEqual([null, null, 10]);
+    expect(calls[0].params).toEqual([null, null, 5, null, null, 10]);
+  });
+
+  test('at most half a slice waits on a second read, the oldest of them, so every pass reads rows that do not', async () => {
+    // One origin serves hundreds of adjacent rows: unbounded, its rows failing twice could be every slice from then on.
+    expect([1, 2, 3, 25, 600].map(secondReadCap)).toEqual([0, 1, 1, 12, 300]);
+    // Whatever its size, a slice has room for a row that does not wait.
+    for (let maxRows = 1; maxRows <= 601; maxRows++) {
+      expect(secondReadCap(maxRows), String(maxRows)).toBeLessThan(maxRows);
+    }
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(600);
+    expect(flat(calls[0].text)).toMatch(
+      new RegExp(
+        `^ WITH waiting AS \\( SELECT w\\.company_number FROM company_websites w WHERE w\\.url IS NOT NULL AND \\(\\$1::text IS NULL OR w\\.status = \\$2\\) AND ${WAITS} ORDER BY w\\.checked_at ASC NULLS FIRST LIMIT \\$3 \\) SELECT `,
+      ),
+    );
+    expect(calls[0].params).toEqual([null, null, 300, null, null, 600]);
+  });
+
+  test('a slice of one takes no row that waits, so a pass of one row still moves on', async () => {
+    // Its second read held for want of an answer, a row that waits would be every one-row slice from then on.
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(1);
+    expect(calls[0].params).toEqual([null, null, 0, null, null, 1]);
+  });
+
+  test('the rows it reads first are the ones the pass counts as second reads', async () => {
+    // A never-checked backlog a slice long would otherwise hold a second read back, the row listed all the while.
+    const { sql, calls } = makeFakeSql();
+    await makeSelectRows(sql)(10);
+    const named = /w\.failure_count > 0 AND w\.status NOT IN \(([^)]*)\)/.exec(
+      flat(calls[0].text),
+    );
+    const off = (named?.[1] ?? '').split(', ').map((s) => s.replace(/'/g, ''));
+    expect(off).toEqual([...TAKEN_OFF]);
+    for (const status of [
+      'pending',
+      'verified',
+      'candidate',
+      'unreachable',
+      'none',
+      'dead',
+    ] as const) {
+      expect(awaitsSecondRead({ status, failureCount: 1 }), status).toBe(
+        !off.includes(status),
+      );
+      expect(awaitsSecondRead({ status, failureCount: 0 }), status).toBe(false);
+    }
   });
 
   test('set, only rows an earlier pass left in that status, still oldest-checked first', async () => {
     for (const status of ['unreachable', 'dead'] as const) {
       const { sql, calls } = makeFakeSql();
       await makeSelectRows(sql, { status })(25);
-      expect(calls[0].params).toEqual([status, status, 25]);
+      expect(calls[0].params).toEqual([status, status, 12, status, status, 25]);
     }
   });
 });
@@ -165,7 +224,7 @@ describe('makeApplyResult: the lock', () => {
       crnFoundAt: 'https://www.a.example/terms',
     });
 
-  /** A second failed read of the row. */
+  /** A failed read of the row: one more, for the row as read. */
   const failedAgain = (read: SweepRow) =>
     revalidate({
       storedUrl: read.url,
@@ -195,6 +254,7 @@ describe('makeApplyResult: the lock', () => {
       'https://www.a.example/terms',
       result.confidence,
       0,
+      true,
       true,
       false,
     ]);
@@ -251,6 +311,30 @@ describe('makeApplyResult: the lock', () => {
     expect(await dateOf(held)).toEqual([false, true]);
     // A pass that read nothing leaves it.
     expect(await dateOf(failedAgain(row()))).toEqual([false, false]);
+  });
+
+  test('the check is stamped, but for a row one failed read left for the next pass', async () => {
+    const stampOf = async (read: SweepRow) => {
+      const { sql, calls } = makeFakeSql([{ company_number: '09990117' }]);
+      await makeApplyResult(sql)(read, failedAgain(read));
+      const [set] = flat(calls[0].text).split(' WHERE ');
+      expect(set).toMatch(
+        /failure_count = \$\d+, checked_at = CASE WHEN \$\d+ THEN now\(\) ELSE checked_at END, verified_at = /,
+      );
+      const written = (set.match(/\$\d+/g) ?? []).length;
+      // The failure count, then whether the check is stamped.
+      return calls[0].params.slice(written - 4, written - 2);
+    };
+    // A listed row's first failed read: counted, and its place in the queue kept.
+    expect(await stampOf(row({ status: 'verified', failureCount: 0 }))).toEqual(
+      [1, false],
+    );
+    // Its second takes it off, stamped.
+    expect(await stampOf(row({ status: 'verified', failureCount: 1 }))).toEqual(
+      [2, true],
+    );
+    // A row already off is stamped at every failure.
+    expect(await stampOf(row())).toEqual([2, true]);
   });
 
   test('a row moved since is not written, and the pass is told', async () => {

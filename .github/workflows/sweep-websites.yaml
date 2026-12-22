@@ -196,6 +196,7 @@ jobs:
             echo "| 🔇 Addresses paused | $(extract addresses_paused) |"
             echo "| 📮 Postcode shares moved | $(extract postcode_shares) |"
             echo "| 🏷️ Named urls moved | $(extract named_urls) |"
+            echo "| 🔗 Reviewed urls moved | $(extract reviewed_urls) |"
             echo "| ❌ Errored | $(extract errored) |"
             echo "| ⏳ Never checked left | $(extract never_checked_left) |"
             echo "| 🌐 Sponsors renderable | $(extract sponsor_renderable) |"

@@ -1,24 +1,28 @@
 /**
  * A reviewed site: one of a search row's banked results, accepted for the
  * company where no proof reached it. The list, the row and the homepage are
- * checked here; a site that passes lands as `reviewed`. No I/O.
+ * checked here; a site that passes lands as `reviewed`. A list may instead
+ * confirm the site a row already holds, which is then marked on the row and
+ * changes nothing else of it. No I/O.
  */
 
 import { hostNamer } from './company-naming';
 import { MAX_CANDIDATES, siteOrigins } from './discover';
 import { visibleText } from './extract';
 import { namedUrlOf } from './named-url';
-import { normaliseWebsiteUrl, siteOf } from './normalise-url';
+import { isSameSite, normaliseWebsiteUrl, siteOf } from './normalise-url';
 import {
   isAggregatorHost,
   looksChallenged,
   looksPlaceholder,
 } from './page-signals';
+import { REVIEWED_URL_EVIDENCE } from './publishable';
+import { isRejected } from './rejected-site';
 
 /** One reviewed site, as the list gives it. */
 export type ReviewedEntry = {
   companyNumber: string;
-  /** The site's origin, as a row stores one. */
+  /** The site's origin, as a row stores one; in a confirming list, the address the row holds. */
   url: string;
   /** A page of the site to link to instead of its home, or null. */
   linkUrl: string | null;
@@ -32,6 +36,12 @@ export type ReviewedRow = {
   status: string;
   evidence: string;
   url: string | null;
+  /** The url a review confirmed on the row, or null. */
+  reviewedUrl: string | null;
+  /** The link page the row holds, or null. */
+  linkUrl: string | null;
+  /** The sites the row keeps as rejected by hand. */
+  rejectedSites: string[];
   /** Banked search results, in rank order. */
   candidates: unknown;
   /** Companies House status; null when no profile is held. */
@@ -47,6 +57,14 @@ export type RowRefusal =
   | 'inactive'
   | 'not_stored'
   | 'not_named';
+
+/** Why the site a row holds is not confirmed, read off its row. */
+export type ConfirmRefusal =
+  | 'not_held'
+  | 'inactive'
+  | 'moved'
+  | 'rejected'
+  | 'confirmed';
 
 /** Why a listed site is held, read off its homepage. */
 export type PageHold =
@@ -80,12 +98,23 @@ function isStoredOrigin(url: string): boolean {
   }
 }
 
-/** Whether a link is a page below a site's origin: a path only, no query or fragment. */
-function isPageOf(url: string, link: string): boolean {
+/** Whether a url is an address in the form a row stores one: a web address as normalising writes it, on either scheme. */
+function isStoredAddress(url: string): boolean {
+  const normalised = normaliseWebsiteUrl(url);
+  return normalised !== null && normalised === url.replace(/^http:/, 'https:');
+}
+
+/** Whether a link is a page below an address, on its origin: a path only, no query or fragment, written as it resolves. */
+export function isPageOf(url: string, link: string): boolean {
   if (link.length > MAX_LINK_LENGTH || /[\s?#]/.test(link)) return false;
   if (!link.startsWith(`${url}/`) || link === `${url}/`) return false;
   try {
-    return new URL(link).origin === url;
+    const page = new URL(link);
+    // A dot segment, plain or encoded, resolves to a page outside the address.
+    return (
+      page.origin === new URL(url).origin &&
+      page.origin + page.pathname === link
+    );
   } catch {
     return false;
   }
@@ -109,10 +138,13 @@ function isEntry(item: unknown): item is {
   );
 }
 
-/** Why an entry cannot be written, or null when it can. */
-function refusal(entry: ReviewedEntry): string | null {
+/** Why an entry cannot be written, or null when it can; a confirming entry names the address its row holds. */
+function refusal(entry: ReviewedEntry, confirming: boolean): string | null {
   if (entry.companyNumber.trim() === '') return 'companyNumber is empty';
-  if (!isStoredOrigin(entry.url)) {
+  if (confirming && !isStoredAddress(entry.url)) {
+    return 'url must be an address as a row stores it';
+  }
+  if (!confirming && !isStoredOrigin(entry.url)) {
     return 'url must be a site origin as a row stores it, https://host';
   }
   if (entry.linkUrl !== null && !isPageOf(entry.url, entry.linkUrl)) {
@@ -124,6 +156,19 @@ function refusal(entry: ReviewedEntry): string | null {
 
 /** The list as given, or why it cannot run; an entry at fault is named by its place in the list, never by its company. */
 export function parseReviewed(json: unknown): ReviewedEntry[] | string {
+  return parseList(json, false);
+}
+
+/** A list confirming the sites its rows hold, or why it cannot run. */
+export function parseConfirmed(json: unknown): ReviewedEntry[] | string {
+  return parseList(json, true);
+}
+
+/** Either kind of list as given, or why it cannot run. */
+function parseList(
+  json: unknown,
+  confirming: boolean,
+): ReviewedEntry[] | string {
   if (!Array.isArray(json) || !json.every(isEntry)) {
     return 'the list must be [{ companyNumber, url, linkUrl?, fact }]';
   }
@@ -138,7 +183,7 @@ export function parseReviewed(json: unknown): ReviewedEntry[] | string {
     fact,
   }));
   for (const [index, entry] of entries.entries()) {
-    const why = refusal(entry);
+    const why = refusal(entry, confirming);
     if (why) return `entry ${index + 1}: ${why}`;
   }
   return entries;
@@ -183,6 +228,25 @@ export function refusalOf(
   return named === null ? 'not_named' : null;
 }
 
+/** Why the site a row holds may not be confirmed as listed, or null when it may. */
+export function confirmRefusalOf(
+  row: ReviewedRow,
+  entry: ReviewedEntry,
+): ConfirmRefusal | null {
+  // Only a live row at a tier a review confirms.
+  if (
+    row.status !== 'verified' ||
+    !(REVIEWED_URL_EVIDENCE as string[]).includes(row.evidence)
+  ) {
+    return 'not_held';
+  }
+  if (row.companyStatus !== 'active') return 'inactive';
+  if (row.url === null || !isSameSite(row.url, entry.url)) return 'moved';
+  // A site rejected by hand stays rejected, whatever a later review says.
+  if (isRejected(row.url, row.rejectedSites)) return 'rejected';
+  return row.reviewedUrl === row.url ? 'confirmed' : null;
+}
+
 /** A url's host as a site is compared (siteOf); '' when it will not parse. */
 export function siteHost(url: string): string {
   try {
@@ -190,6 +254,27 @@ export function siteHost(url: string): string {
   } catch {
     return '';
   }
+}
+
+/** A url's path as two pages are compared: lower case, without a trailing slash; '' for a site's root or a url that will not parse. */
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** Whether a page was served on an address's site, at the address or below it; any page of the site when the address is its root. */
+export function servedAt(address: string, served: string): boolean {
+  const host = siteHost(served);
+  if (!host || host !== siteHost(address)) return false;
+  // A port is part of where an address goes; a scheme's own port reads as none.
+  if (new URL(address).port !== new URL(served).port) return false;
+  const at = pathOf(address);
+  const page = pathOf(served);
+  // A root's path is '', so every page of the site is below it.
+  return page === at || page.startsWith(`${at}/`);
 }
 
 /** Why a page's text is not one to link to, or null when it reads as a page. */
@@ -213,11 +298,24 @@ export function holdOf(
   return textHold(visibleText(page.html));
 }
 
+/** Why the site a row holds is held on its page as fetched, or null when the page is a site to link to. */
+export function confirmHoldOf(
+  url: string,
+  page: ReviewedPage,
+): PageHold | null {
+  if (!page.ok) return 'unread';
+  const host = siteHost(page.url);
+  if (host && isAggregatorHost(host)) return 'directory';
+  // An address that forwards to another site, or to another page of its own, serves a page nobody reviewed.
+  if (!servedAt(url, page.url)) return 'served_elsewhere';
+  return textHold(visibleText(page.html));
+}
+
 /** Whether a listed link page, as fetched, is a page of the site worth linking to. */
 export function linkHolds(url: string, page: ReviewedPage): boolean {
   return (
     page.ok &&
-    siteHost(page.url) === siteHost(url) &&
+    servedAt(url, page.url) &&
     textHold(visibleText(page.html)) === null
   );
 }

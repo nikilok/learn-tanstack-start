@@ -9,6 +9,7 @@ describe('parseReviewedArgs', () => {
       backup: undefined,
       report: undefined,
       apply: false,
+      confirm: false,
       delayMs: DEFAULT_DELAY_MS,
     });
   });
@@ -33,8 +34,34 @@ describe('parseReviewedArgs', () => {
       backup: 'out/backup=1.json',
       report: 'out/report.json',
       apply: true,
+      confirm: false,
       delayMs: 1000,
     });
+  });
+
+  test('--confirm says the list confirms the sites its rows hold, on a plan or an apply', () => {
+    expect(parseReviewedArgs(['--list=held.json', '--confirm'])).toMatchObject({
+      confirm: true,
+      apply: false,
+    });
+    expect(
+      parseReviewedArgs([
+        '--confirm',
+        '--list=held.json',
+        '--backup=backup.json',
+        '--apply',
+      ]),
+    ).toMatchObject({ confirm: true, apply: true, backup: 'backup.json' });
+    // Left out, the list is one of sites for rows holding none.
+    expect(parseReviewedArgs(['--list=reviewed.json']).confirm).toBe(false);
+  });
+
+  test('a mistyped --confirm stops the run: it must not apply the other kind of list', () => {
+    for (const flag of ['--confirm=true', '--confirmed', '--confrim']) {
+      expect(() => parseReviewedArgs(['--list=held.json', flag])).toThrow(
+        'Unknown arguments',
+      );
+    }
   });
 
   test('a dry run asked to write stops the run', () => {

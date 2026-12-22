@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import type { ReviewedEntry, ReviewedPage, ReviewedRow } from './reviewed';
 import {
   applyReviewed,
+  CONFIRMING,
+  FILLING,
   type ListedReviewed,
   type PlanDeps,
   planReviewed,
@@ -30,6 +32,9 @@ const listed = (
     status: 'none',
     evidence: 'none',
     url: null,
+    reviewedUrl: null,
+    linkUrl: null,
+    rejectedSites: [],
     candidates: [`${site}/about`, `${other}/`],
     companyStatus: 'active',
     companyName: 'Harrowby Joinery Ltd',
@@ -239,6 +244,13 @@ describe('planReviewed', () => {
     }
   });
 
+  test('a row that held no site is left no earlier link when the list gives none', async () => {
+    // A row a rejection reset can still carry the link of the site it lost.
+    const h = harness([listed('01234567', { linkUrl: `${other}/en-gb` })]);
+    const plan = await planReviewed([entry()], h.deps);
+    expect(plan.writes.get('01234567')).toEqual({ url: site, linkUrl: null });
+  });
+
   test('a held site’s link page is never fetched', async () => {
     const h = harness([listed('01234567')], {
       fetchSite: async () => ({ ok: false }),
@@ -262,6 +274,327 @@ describe('planReviewed', () => {
     expect(plan.results.map((r) => r.companyNumber)).toEqual(
       entries.map((e) => e.companyNumber),
     );
+  });
+});
+
+describe('planReviewed, confirming the sites rows hold', () => {
+  // A host that names neither the company nor its sponsor name.
+  const group = 'https://www.fernbrook-care.example';
+
+  /** A registry's verified row holding a site whose host does not name the company. */
+  const held = (
+    companyNumber: string,
+    over: Partial<ReviewedRow> = {},
+  ): ListedReviewed =>
+    listed(companyNumber, {
+      source: 'cqc',
+      status: 'verified',
+      evidence: 'registry',
+      url: group,
+      candidates: null,
+      ...over,
+    });
+
+  test('plans a mark for a held site that still reads as a site, with no host or banked-result rule', async () => {
+    const row = held('01234567');
+    const h = harness([row]);
+    const plan = await planReviewed(
+      [entry({ url: group })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.rows).toEqual([row]);
+    expect([...plan.writes]).toEqual([
+      ['01234567', { url: group, linkUrl: null }],
+    ]);
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: false },
+    ]);
+    expect(h.fetched).toEqual([`site ${group}`]);
+    // The same row under the other kind of list is one a site has reached.
+    const filling = await planReviewed(
+      [entry({ url: group })],
+      harness([row]).deps,
+    );
+    expect(filling.results[0].outcome).toBe('not_search');
+  });
+
+  test('counts its own refusals, each from nought, and none of the other list’s', async () => {
+    const h = harness([]);
+    const plan = await planReviewed([], h.deps, CONFIRMING);
+    expect(plan.planned).toEqual({
+      ready: 0,
+      link_dropped: 0,
+      missing: 0,
+      not_held: 0,
+      inactive: 0,
+      moved: 0,
+      rejected: 0,
+      confirmed: 0,
+      unread: 0,
+      directory: 0,
+      served_elsewhere: 0,
+      holding_page: 0,
+      thin: 0,
+    });
+    // The list of sites for empty rows counts what it always has.
+    expect((await planReviewed([], h.deps)).planned).toEqual(
+      (await planReviewed([], h.deps, FILLING)).planned,
+    );
+    expect(Object.keys((await planReviewed([], h.deps)).planned)).toEqual([
+      'ready',
+      'link_dropped',
+      'missing',
+      'not_search',
+      'taken',
+      'inactive',
+      'not_stored',
+      'not_named',
+      'unread',
+      'directory',
+      'served_elsewhere',
+      'holding_page',
+      'thin',
+    ]);
+  });
+
+  test('a row that refuses is counted and never fetched', async () => {
+    const h = harness([
+      held('01234567', { evidence: 'registry_confirmed' }),
+      held('02222222', { companyStatus: 'dissolved' }),
+      held('03333333', { url: 'https://www.elsewhere-trading.co.uk' }),
+      held('04444444', { reviewedUrl: group }),
+      held('05555555', { rejectedSites: ['fernbrook-care.example'] }),
+    ]);
+    const plan = await planReviewed(
+      [
+        '01234567',
+        '02222222',
+        '03333333',
+        '04444444',
+        '05555555',
+        '09999999',
+      ].map((companyNumber) => entry({ companyNumber, url: group })),
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results.map((r) => r.outcome)).toEqual([
+      'not_held',
+      'inactive',
+      'moved',
+      'confirmed',
+      'rejected',
+      'missing',
+    ]);
+    expect(plan.planned).toMatchObject({
+      ready: 0,
+      not_held: 1,
+      inactive: 1,
+      moved: 1,
+      rejected: 1,
+      confirmed: 1,
+      missing: 1,
+    });
+    expect(plan.writes.size).toBe(0);
+    expect(h.fetched).toEqual([]);
+  });
+
+  test('reads and writes the row’s own spelling of the site, not the list’s', async () => {
+    const stored = 'http://fernbrook-care.example';
+    const h = harness([held('01234567', { url: stored })]);
+    const plan = await planReviewed(
+      [entry({ url: group })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(h.fetched).toEqual([`site ${stored}`]);
+    expect([...plan.writes]).toEqual([
+      ['01234567', { url: stored, linkUrl: null }],
+    ]);
+  });
+
+  test('a page served from another site holds the row, whatever that site is', async () => {
+    const pages = [
+      real('https://www.harrowbyjoinery.co.uk/'),
+      real('https://www.yell.com/biz/fernbrook-care'),
+      { ok: false } as ReviewedPage,
+      real('https://fernbrook-care.example/home'),
+    ];
+    let next = 0;
+    const numbers = ['01234567', '02222222', '03333333', '04444444'];
+    const h = harness(
+      numbers.map((n) => held(n)),
+      { fetchSite: async () => pages[next++] },
+    );
+    const plan = await planReviewed(
+      numbers.map((companyNumber) => entry({ companyNumber, url: group })),
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results.map((r) => r.outcome)).toEqual([
+      'served_elsewhere',
+      'directory',
+      'unread',
+      'ready',
+    ]);
+    expect([...plan.writes.keys()]).toEqual(['04444444']);
+  });
+
+  test('an address whose page is now served at another page of its host is held, and nothing is marked', async () => {
+    const home = `${group}/homes/harrowby`;
+    const pages = [
+      real(`${group}/`),
+      real(`${group}/homes/fernbrook`),
+      real(`${home}/`),
+    ];
+    let next = 0;
+    const numbers = ['01234567', '02222222', '03333333'];
+    const h = harness(
+      numbers.map((n) => held(n, { url: home })),
+      { fetchSite: async () => pages[next++] },
+    );
+    const plan = await planReviewed(
+      numbers.map((companyNumber) => entry({ companyNumber, url: home })),
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results.map((r) => r.outcome)).toEqual([
+      'served_elsewhere',
+      'served_elsewhere',
+      'ready',
+    ]);
+    expect([...plan.writes.keys()]).toEqual(['03333333']);
+  });
+
+  test('a link that resolves outside the address is dropped unread, however it is written', async () => {
+    // The list's parser refuses one; a plan built another way must not keep it either.
+    const home = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { url: home })]);
+    const plan = await planReviewed(
+      [entry({ url: home, linkUrl: `${home}/../fernbrook/contact` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: true },
+    ]);
+    expect(plan.writes.get('01234567')).toEqual({ url: home, linkUrl: null });
+    expect(h.fetched).toEqual([`site ${home}`]);
+  });
+
+  test('a link page the site serves outside the address is dropped', async () => {
+    const home = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { url: home })], {
+      fetchPage: async () => real(`${group}/contact`),
+    });
+    const plan = await planReviewed(
+      [entry({ url: home, linkUrl: `${home}/contact` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results[0]).toMatchObject({
+      outcome: 'ready',
+      linkDropped: true,
+    });
+    expect(plan.writes.get('01234567')).toEqual({ url: home, linkUrl: null });
+  });
+
+  test('with no link listed, the row is left the link it holds, unread', async () => {
+    const kept = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { linkUrl: kept })]);
+    const plan = await planReviewed(
+      [entry({ url: group })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: false },
+    ]);
+    expect(plan.writes.get('01234567')).toEqual({ url: group, linkUrl: kept });
+    expect(h.fetched).toEqual([`site ${group}`]);
+  });
+
+  test('a listed link that does not hold leaves the row no link, not the one it held', async () => {
+    // The same page listed again and found gone must not stay on the row as its link.
+    const gone = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { linkUrl: gone })], {
+      fetchPage: async () => ({ ok: false }),
+    });
+    const plan = await planReviewed(
+      [entry({ url: group, linkUrl: gone })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: true },
+    ]);
+    expect(plan.writes.get('01234567')).toEqual({ url: group, linkUrl: null });
+  });
+
+  test('a listed link that holds replaces the one the row held', async () => {
+    const h = harness([held('01234567', { linkUrl: `${group}/old-page` })]);
+    const plan = await planReviewed(
+      [entry({ url: group, linkUrl: `${group}/homes/harrowby` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.writes.get('01234567')).toEqual({
+      url: group,
+      linkUrl: `${group}/homes/harrowby`,
+    });
+  });
+
+  test('keeps a link page below the address the row holds', async () => {
+    const h = harness([held('01234567')]);
+    const plan = await planReviewed(
+      [entry({ url: group, linkUrl: `${group}/homes/harrowby` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect([...plan.writes]).toEqual([
+      ['01234567', { url: group, linkUrl: `${group}/homes/harrowby` }],
+    ]);
+    expect(h.fetched).toEqual([
+      `site ${group}`,
+      `page ${group}/homes/harrowby`,
+    ]);
+  });
+
+  test('drops a link that is not below the row’s own spelling, unread, and still marks the site', async () => {
+    // The gate links a page only while it begins with the row's url.
+    const h = harness([
+      held('01234567', { url: 'http://fernbrook-care.example' }),
+    ]);
+    const plan = await planReviewed(
+      [entry({ url: group, linkUrl: `${group}/homes/harrowby` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: true },
+    ]);
+    expect(plan.planned).toMatchObject({ ready: 1, link_dropped: 1 });
+    expect([...plan.writes]).toEqual([
+      ['01234567', { url: 'http://fernbrook-care.example', linkUrl: null }],
+    ]);
+    expect(h.fetched).toEqual(['site http://fernbrook-care.example']);
+    expect(h.pauses).toEqual([250]);
+  });
+
+  test('drops a link page that does not load, and still marks the site', async () => {
+    const h = harness([held('01234567')], {
+      fetchPage: async () => ({ ok: false }),
+    });
+    const plan = await planReviewed(
+      [entry({ url: group, linkUrl: `${group}/homes/harrowby` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results[0]).toMatchObject({
+      outcome: 'ready',
+      linkDropped: true,
+    });
+    expect(plan.writes.get('01234567')).toEqual({ url: group, linkUrl: null });
   });
 });
 

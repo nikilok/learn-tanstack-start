@@ -19,6 +19,8 @@ export type Rejection = {
   candidates: unknown[] | null;
   /** The sites the row keeps as rejected, this one among them. */
   rejectedSites: string[];
+  /** The row's reviewed url is on the site, so the mark goes with it. */
+  unmarked: boolean;
 };
 
 /** The site a URL is on, compared www-insensitively; null when it is not a URL. */
@@ -41,6 +43,15 @@ function onSite(url: unknown, site: string): boolean {
   return host !== null && isOnSite(host, site);
 }
 
+/** Whether a url is on a site the row keeps as rejected, or on a subdomain of one. */
+export function isRejected(
+  url: string,
+  rejectedSites: readonly string[],
+): boolean {
+  const site = siteOf(url);
+  return site !== null && rejectedSites.some((held) => isOnSite(site, held));
+}
+
 /** The rejected sites a row keeps, as stored; none when it keeps no list. */
 export function rejectedSitesOf(stored: unknown): string[] {
   return Array.isArray(stored)
@@ -48,9 +59,14 @@ export function rejectedSitesOf(stored: unknown): string[] {
     : [];
 }
 
-/** What rejecting a site changes on a row: off it if the row holds it, out of its banked candidates, and kept as rejected; null when the row already shows all three. */
+/** What rejecting a site changes on a row: off it if the row holds it, out of its banked candidates, its review's mark gone, and kept as rejected; null when the row already shows all four. */
 export function rejectSite(
-  row: { url: string | null; candidates: unknown; rejectedSites: unknown },
+  row: {
+    url: string | null;
+    candidates: unknown;
+    rejectedSites: unknown;
+    reviewedUrl?: string | null;
+  },
   rejectedUrl: string,
 ): Rejection | null {
   const site = siteOf(rejectedUrl);
@@ -64,11 +80,14 @@ export function rejectSite(
   const recorded = rejectedSitesOf(row.rejectedSites);
   // A subdomain of a site already kept as rejected is covered by it.
   const known = recorded.some((held) => isOnSite(site, held));
-  if (!reset && !stripped && known) return null;
+  // A site judged not the company's is no longer one a review confirmed.
+  const unmarked = onSite(row.reviewedUrl, site);
+  if (!reset && !stripped && !unmarked && known) return null;
   return {
     reset,
     stripped,
     candidates: kept,
     rejectedSites: known ? recorded : [...recorded, site],
+    unmarked,
   };
 }

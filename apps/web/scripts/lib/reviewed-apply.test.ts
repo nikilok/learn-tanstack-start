@@ -12,6 +12,7 @@ const args = (over: Partial<ReviewedArgs> = {}): ReviewedArgs => ({
   backup: undefined,
   report: undefined,
   apply: false,
+  confirm: false,
   delayMs: 0,
   ...over,
 });
@@ -35,6 +36,9 @@ const listed = (
     status: 'none',
     evidence: 'none',
     url: null,
+    reviewedUrl: null,
+    linkUrl: null,
+    rejectedSites: [],
     candidates: [`${site}/about`],
     companyStatus: 'active',
     companyName: 'Harrowby Joinery Ltd',
@@ -87,6 +91,10 @@ function harness(
     },
     write: async (row) => {
       did.push(`write ${row.companyNumber}`);
+      return 'written';
+    },
+    confirm: async (row) => {
+      did.push(`confirm ${row.companyNumber}`);
       return 'written';
     },
     writeReport: async (path, text) => {
@@ -358,5 +366,102 @@ describe('runReviewed', () => {
       { urls: [site], companyNumbers: ['01234567', '02222222'] },
     ]);
     expect(h.logs[1]).toBe('shared: {"in_list":1,"with_other_rows":4}');
+  });
+
+  describe('with --confirm', () => {
+    const group = 'https://www.quillmere-care.example';
+    const confirming = (companyNumber: string, url = group) => ({
+      companyNumber,
+      url,
+      linkUrl: null,
+      fact: 'the home is listed at its address',
+    });
+    const held = (companyNumber: string) =>
+      listed(companyNumber, {
+        source: 'cqc',
+        status: 'verified',
+        evidence: 'registry',
+        url: group,
+        candidates: null,
+      });
+
+    test('an apply marks the held sites with the confirming writer, never the other', async () => {
+      const h = harness(
+        [confirming('01234567'), confirming('02222222')],
+        [held('01234567'), held('02222222')],
+      );
+      const code = await runReviewed(
+        args({ confirm: true, apply: true, backup: 'out/backup.json' }),
+        h.deps,
+      );
+      expect(code).toBe(0);
+      expect(h.did).toEqual([
+        'list reviewed.json',
+        'read',
+        'fetch',
+        'fetch',
+        'backup',
+        'confirm 01234567',
+        'confirm 02222222',
+      ]);
+      expect(h.backups.map((b) => b.path)).toEqual(['out/backup.json']);
+      expect(h.logs).toEqual([
+        'listed: 2 {"ready":2,"link_dropped":0,"missing":0,"not_held":0,"inactive":0,"moved":0,"rejected":0,"confirmed":0,"unread":0,"directory":0,"served_elsewhere":0,"holding_page":0,"thin":0}',
+        'shared: {"in_list":1,"with_other_rows":0}',
+        'backed up: 2 rows',
+        'applied: {"written":2,"changed":0,"failed":0,"not_attempted":0}',
+      ]);
+    });
+
+    test('a dry run plans and writes nothing, and reads no crowded hosts: the site is the row’s own', async () => {
+      const h = harness([confirming('01234567')], [held('01234567')]);
+      expect(await runReviewed(args({ confirm: true }), h.deps)).toBe(0);
+      expect(h.did).toEqual(['list reviewed.json', 'read', 'fetch']);
+    });
+
+    test('takes an address with a path, which the other kind of list refuses', async () => {
+      const branch = `${group}/homes/harrowby`;
+      const row = listed('01234567', {
+        source: 'cqc',
+        status: 'verified',
+        evidence: 'registry',
+        url: branch,
+        candidates: null,
+      });
+      const h = harness([confirming('01234567', branch)], [row]);
+      expect(await runReviewed(args({ confirm: true }), h.deps)).toBe(0);
+      expect(h.errors).toEqual([]);
+      const plain = harness([confirming('01234567', branch)], [row]);
+      expect(await runReviewed(args(), plain.deps)).toBe(1);
+      expect(plain.errors).toEqual([
+        'entry 1: url must be a site origin as a row stores it, https://host',
+      ]);
+      expect(plain.did).toEqual(['list reviewed.json']);
+    });
+
+    test('a list of sites for empty rows, run as confirming, marks nothing', async () => {
+      // The wrong flag on the wrong list: every row refuses, so nothing is written.
+      const h = harness([entry('01234567')], [listed('01234567')]);
+      const code = await runReviewed(
+        args({ confirm: true, apply: true, backup: 'out/backup.json' }),
+        h.deps,
+      );
+      expect(code).toBe(0);
+      expect(h.did).toEqual(['list reviewed.json', 'read']);
+      expect(h.logs[0]).toContain('"ready":0');
+      expect(h.logs[0]).toContain('"not_held":1');
+      expect(h.logs.at(-2)).toBe('no backup was taken');
+    });
+
+    test('held sites run without --confirm are refused by every row and never written as a tier', async () => {
+      const h = harness([confirming('01234567')], [held('01234567')]);
+      const code = await runReviewed(
+        args({ apply: true, backup: 'out/backup.json' }),
+        h.deps,
+      );
+      expect(code).toBe(0);
+      expect(h.did.filter((d) => /^(write|confirm)/.test(d))).toEqual([]);
+      expect(h.logs[0]).toContain('"not_search":1');
+    });
   });
 });

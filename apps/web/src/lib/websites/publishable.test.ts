@@ -12,6 +12,8 @@ import {
   PUBLISHABLE_EVIDENCE,
   publishableWebsiteGate,
   REVIEWED_PUBLISHES,
+  REVIEWED_URL_EVIDENCE,
+  REVIEWED_URL_PUBLISHES,
 } from './publishable';
 
 const dialect = new PgDialect();
@@ -400,6 +402,147 @@ describe('the reviewed arm', () => {
       expect(params).not.toContain('reviewed');
       expect(params).not.toContain('assessed');
       expect(params).toHaveLength(12);
+    }
+  });
+});
+
+describe('the reviewed-url arm', () => {
+  const END = ') and "company_websites"."url" is not null)';
+  /** The arm's text with its first bound param at `first`. */
+  const arm = (first: number) =>
+    `"company_websites"."evidence" in ($${first}, $${first + 1}) and "company_websites"."reviewed_url" = "company_websites"."url" and exists (select 1 from "companies_house_profiles" where ("companies_house_profiles"."company_number" = "company_websites"."company_number" and "companies_house_profiles"."company_status" = $${first + 2}))`;
+
+  test('ships switched off, so both gates are the SQL they were before it', () => {
+    // Off until the first confirmed rows are read back: turning it on is its own change.
+    expect(REVIEWED_URL_PUBLISHES).toBe(false);
+    for (const [byDefault, off] of [
+      [
+        publishableWebsiteGate(),
+        publishableWebsiteGate({ reviewedUrl: false }),
+      ],
+      [answersRetentionGate(), answersRetentionGate({ reviewedUrl: false })],
+    ]) {
+      expect(render(byDefault)).toEqual(render(off));
+      expect(render(byDefault).text).not.toContain('reviewed_url');
+      expect(render(byDefault).params).not.toContain('registry');
+    }
+    // The two chosen tiers' params and nothing after them.
+    expect(render(publishableWebsiteGate()).params).toHaveLength(20);
+    expect(render(answersRetentionGate()).params).toHaveLength(18);
+  });
+
+  test('confirms a row at one of two tiers, neither of which publishes by itself', () => {
+    // The seeded draw of 2026-12-22 was of verified rows at these two tiers
+    // that no other arm admits; the owner's blind audit marked 106 of 107 of
+    // the accepted ones right and 1 unsure. Adding a tier needs its own draw.
+    expect([...REVIEWED_URL_EVIDENCE].sort()).toEqual([
+      'postcode_on_page',
+      'registry',
+    ]);
+    for (const tier of REVIEWED_URL_EVIDENCE) {
+      expect(PUBLISHABLE_EVIDENCE).not.toContain(tier);
+    }
+  });
+
+  test('switched on, admits a row at those tiers whose url is the one a review confirmed, of an active company, swept recently', () => {
+    // A url any writer has changed since fails the equality, so no writer has
+    // to clear the mark; a company that stops being active closes it at once.
+    const { text, params } = render(
+      publishableWebsiteGate({ reviewedUrl: true }),
+    );
+    expect(text).toContain(
+      `((${arm(21)}) and "company_websites"."checked_at" >= now() - make_interval(days => $24))`,
+    );
+    expect(params.slice(20)).toEqual([
+      'registry',
+      'postcode_on_page',
+      'active',
+      NAMED_HOST_LIVE_DAYS,
+    ]);
+  });
+
+  test('asks nothing of the source, the share or the host: the review is what stands behind the site', () => {
+    // 95 of the 107 audited were on a host that does not name the company.
+    const on = render(
+      publishableWebsiteGate({
+        assessed: false,
+        reviewed: false,
+        reviewedUrl: true,
+      }),
+    );
+    const off = render(
+      publishableWebsiteGate({ assessed: false, reviewed: false }),
+    );
+    const added = on.text.slice(off.text.lastIndexOf(END));
+    expect(added).toContain('"company_websites"."reviewed_url"');
+    for (const column of ['"source"', '"named_url"', '"postcode_share"']) {
+      expect(added).not.toContain(column);
+    }
+  });
+
+  test('switching it on only adds the arm to each gate', () => {
+    for (const [on, off] of [
+      [
+        publishableWebsiteGate({ reviewedUrl: true }),
+        publishableWebsiteGate({ reviewedUrl: false }),
+      ],
+      [
+        answersRetentionGate({ reviewedUrl: true }),
+        answersRetentionGate({ reviewedUrl: false }),
+      ],
+    ]) {
+      const a = render(on),
+        b = render(off);
+      expect(a.text.startsWith(b.text.slice(0, b.text.lastIndexOf(END)))).toBe(
+        true,
+      );
+      expect(a.text.endsWith(END)).toBe(true);
+      expect(a.text.length).toBeGreaterThan(b.text.length);
+      expect(a.params.slice(0, b.params.length)).toEqual(b.params);
+    }
+  });
+
+  test('retention keeps the arm without the sweep bound', () => {
+    const { text, params } = render(
+      answersRetentionGate({ reviewedUrl: true }),
+    );
+    expect(text).toContain(`(${arm(19)})`);
+    expect(text.match(/make_interval/g)).toBeNull();
+    expect(params.slice(18)).toEqual([
+      'registry',
+      'postcode_on_page',
+      'active',
+    ]);
+  });
+
+  test('its switch is its own: it stands without the chosen tiers, and they without it', () => {
+    const alone = render(
+      publishableWebsiteGate({
+        assessed: false,
+        reviewed: false,
+        reviewedUrl: true,
+      }),
+    );
+    expect(alone.text).toContain(
+      `((${arm(13)}) and "company_websites"."checked_at" >= now() - make_interval(days => $16))`,
+    );
+    expect(alone.params.slice(12)).toEqual([
+      'registry',
+      'postcode_on_page',
+      'active',
+      NAMED_HOST_LIVE_DAYS,
+    ]);
+    expect(alone.params).not.toContain('assessed');
+    expect(alone.params).not.toContain('reviewed');
+    // And off, every confirmed row leaves both gates at once, the chosen tiers staying.
+    for (const gate of [
+      publishableWebsiteGate({ reviewedUrl: false }),
+      answersRetentionGate({ reviewedUrl: false }),
+    ]) {
+      const { text, params } = render(gate);
+      expect(text).not.toContain('reviewed_url');
+      expect(params).toContain('assessed');
+      expect(params).toContain('reviewed');
     }
   });
 });

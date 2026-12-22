@@ -5,7 +5,11 @@
  */
 
 import {
+  type ConfirmRefusal,
+  confirmHoldOf,
+  confirmRefusalOf,
   holdOf,
+  isPageOf,
   linkHolds,
   type PageHold,
   type ReviewedEntry,
@@ -27,7 +31,54 @@ export type ListedReviewed = {
 };
 
 /** What a listed site came to: written, or why it was left alone. */
-type ReviewedOutcome = 'ready' | 'missing' | RowRefusal | PageHold;
+type ReviewedOutcome =
+  | 'ready'
+  | 'missing'
+  | RowRefusal
+  | ConfirmRefusal
+  | PageHold;
+
+/** How one kind of list is read against its rows. */
+export type ListRules = {
+  /** Every refusal a run of it counts. */
+  refusals: readonly (RowRefusal | ConfirmRefusal)[];
+  /** Why the row refuses the listed site, or null. */
+  refusalOf(
+    row: ReviewedRow,
+    entry: ReviewedEntry,
+    crowdedHosts: ReadonlySet<string>,
+  ): RowRefusal | ConfirmRefusal | null;
+  /** The address that is fetched, written and linked below. */
+  addressOf(row: ReviewedRow, entry: ReviewedEntry): string;
+  /** The link a row is left with when the list gives none. */
+  keptLink(row: ReviewedRow): string | null;
+  /** Why the address's page as fetched holds the site back, or null. */
+  holdOf(
+    row: ReviewedRow,
+    address: string,
+    page: ReviewedPage,
+  ): PageHold | null;
+};
+
+/** A list of sites for rows that hold none. */
+export const FILLING: ListRules = {
+  refusals: ['not_search', 'taken', 'inactive', 'not_stored', 'not_named'],
+  refusalOf,
+  addressOf: (_row, entry) => entry.url,
+  // A row that held no site has no link worth keeping.
+  keptLink: () => null,
+  holdOf: (row, _address, page) => holdOf(row, page),
+};
+
+/** A list confirming the sites its rows hold. */
+export const CONFIRMING: ListRules = {
+  refusals: ['not_held', 'inactive', 'moved', 'rejected', 'confirmed'],
+  refusalOf: (row, entry) => confirmRefusalOf(row, entry),
+  // The row's own spelling of the site: the one the gate compares.
+  addressOf: (row, entry) => row.url ?? entry.url,
+  keptLink: (row) => row.linkUrl,
+  holdOf: (_row, address, page) => confirmHoldOf(address, page),
+};
 
 /** How many listed sites came to each outcome. */
 type ReviewedCounts = Record<string, number>;
@@ -84,6 +135,7 @@ export function sharedInList(entries: readonly ReviewedEntry[]): number {
 export async function planReviewed(
   entries: readonly ReviewedEntry[],
   deps: PlanDeps,
+  rules: ListRules = FILLING,
 ): Promise<ReviewedPlan> {
   const listed = await deps.read(entries.map((e) => e.companyNumber));
   const byNumber = new Map(listed.map((r) => [r.companyNumber, r]));
@@ -94,11 +146,7 @@ export async function planReviewed(
     ready: 0,
     link_dropped: 0,
     missing: 0,
-    not_search: 0,
-    taken: 0,
-    inactive: 0,
-    not_stored: 0,
-    not_named: 0,
+    ...Object.fromEntries(rules.refusals.map((refusal) => [refusal, 0])),
     unread: 0,
     directory: 0,
     served_elsewhere: 0,
@@ -110,28 +158,35 @@ export async function planReviewed(
     let outcome: ReviewedOutcome = 'missing';
     let linkDropped = false;
     if (found) {
-      outcome = refusalOf(found.row, entry, deps.crowdedHosts) ?? 'ready';
+      const { row } = found;
+      outcome = rules.refusalOf(row, entry, deps.crowdedHosts) ?? 'ready';
+      const address = rules.addressOf(row, entry);
       // Only a site its row still admits is fetched.
       if (outcome === 'ready') {
         await deps.sleep(deps.delayMs);
-        const home = await read(() => deps.fetchSite(entry.url));
-        outcome = holdOf(found.row, home) ?? 'ready';
+        const home = await read(() => deps.fetchSite(address));
+        outcome = rules.holdOf(row, address, home) ?? 'ready';
       }
       if (outcome === 'ready') {
-        let linkUrl = entry.linkUrl;
-        if (linkUrl !== null) {
-          await deps.sleep(deps.delayMs);
-          const link = linkUrl;
-          const page = await read(() => deps.fetchPage(link));
-          // A link that does not hold is dropped; the site is still written.
-          if (!linkHolds(entry.url, page)) {
+        // The plan says what link the row is left with: the listed one, or with none listed the one its kind of list keeps.
+        let linkUrl = entry.linkUrl ?? rules.keptLink(row);
+        if (entry.linkUrl !== null) {
+          const link = entry.linkUrl;
+          // A link off the address as written is never read: the page would not be linked to.
+          let holds = isPageOf(address, link);
+          if (holds) {
+            await deps.sleep(deps.delayMs);
+            holds = linkHolds(address, await read(() => deps.fetchPage(link)));
+          }
+          // A listed link that does not hold is dropped, and no earlier link stands in for it; the site is still written.
+          if (!holds) {
             linkUrl = null;
             linkDropped = true;
             planned.link_dropped += 1;
           }
         }
         rows.push(found);
-        writes.set(entry.companyNumber, { url: entry.url, linkUrl });
+        writes.set(entry.companyNumber, { url: address, linkUrl });
       }
     }
     planned[outcome] += 1;

@@ -10,8 +10,9 @@
  * One bounded slice per run, oldest-checked first, so the cursor rotates
  * through the table without needing to remember where it got to — the same
  * shape as the phase5 sweeps. Each run then refreshes every row's postcode
- * share and named url, which the publish gate reads
- * (lib/websites/postcode-share.ts, lib/websites/named-url.ts).
+ * share, named url and reviewed url, which the publish gate reads
+ * (lib/websites/postcode-share.ts, lib/websites/named-url.ts,
+ * lib/websites/reviewed-url.ts).
  *
  * Run from monorepo root:
  *   bun apps/web/scripts/sweep-websites.ts --dry-run --max-rows=20 --verbose
@@ -40,6 +41,7 @@ import { createClient, neon } from '@ss/db/client';
 import { dbFingerprint } from '../src/lib/phase5/db-host.ts';
 import { makeRefreshNamedUrls } from '../src/lib/websites/named-url.ts';
 import { makeRefreshPostcodeShares } from '../src/lib/websites/postcode-share.ts';
+import { makeRefreshReviewedUrls } from '../src/lib/websites/reviewed-url.ts';
 import { makeCoverage } from '../src/lib/websites/sql.ts';
 import { describeFailures, sweepWebsites } from '../src/lib/websites/sweep.ts';
 import { setGitHubOutput } from './ci-utils.ts';
@@ -97,6 +99,9 @@ const refreshPostcodeShares = makeRefreshPostcodeShares((text) =>
   sql.query(text),
 );
 const refreshNamedUrls = makeRefreshNamedUrls((text, params) =>
+  sql.query(text, params),
+);
+const refreshReviewedUrls = makeRefreshReviewedUrls((text, params) =>
   sql.query(text, params),
 );
 
@@ -164,6 +169,14 @@ try {
     `  named url refresh failed: ${err instanceof Error ? err.message : String(err)}`,
   );
 }
+let reviewedUrlsMoved: number | null = null;
+try {
+  reviewedUrlsMoved = await refreshReviewedUrls(dryRun);
+} catch (err) {
+  console.error(
+    `  reviewed url refresh failed: ${err instanceof Error ? err.message : String(err)}`,
+  );
+}
 
 const after = await coverage();
 const durationSec = Math.round((Date.now() - startedAt) / 1000);
@@ -202,6 +215,7 @@ console.log(`  errored             : ${summary.errored}`);
 console.log(`  systemic_abort      : ${summary.systemicAbort}`);
 console.log(`  postcode_shares     : ${sharesMoved ?? 'failed'}`);
 console.log(`  named_urls          : ${namedUrlsMoved ?? 'failed'}`);
+console.log(`  reviewed_urls       : ${reviewedUrlsMoved ?? 'failed'}`);
 console.log(`  never_checked_left  : ${after.neverChecked}`);
 console.log(`  dead_total          : ${after.deadTotal}`);
 console.log(
@@ -247,5 +261,10 @@ if (sharesMoved === null) {
 // A url changed this run cannot publish through its host until this runs again.
 if (namedUrlsMoved === null) {
   console.error('\n  NAMED URLS were not refreshed.');
+  process.exit(1);
+}
+// A confirmed site whose spelling changed this run cannot publish until this runs again.
+if (reviewedUrlsMoved === null) {
+  console.error('\n  REVIEWED URLS were not refreshed.');
   process.exit(1);
 }

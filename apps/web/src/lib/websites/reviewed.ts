@@ -38,6 +38,8 @@ export type ReviewedRow = {
   url: string | null;
   /** The url a review confirmed on the row, or null. */
   reviewedUrl: string | null;
+  /** The link page the row holds, or null. */
+  linkUrl: string | null;
   /** The sites the row keeps as rejected by hand. */
   rejectedSites: string[];
   /** Banked search results, in rank order. */
@@ -267,6 +269,8 @@ function pathOf(url: string): string {
 export function servedAt(address: string, served: string): boolean {
   const host = siteHost(served);
   if (!host || host !== siteHost(address)) return false;
+  // A port is part of where an address goes; a scheme's own port reads as none.
+  if (new URL(address).port !== new URL(served).port) return false;
   const at = pathOf(address);
   const page = pathOf(served);
   // A root's path is '', so every page of the site is below it.

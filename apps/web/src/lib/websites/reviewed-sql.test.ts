@@ -40,6 +40,7 @@ describe('makeReadReviewed', () => {
           company_number: '07654321',
           url: site,
           reviewed_url: site,
+          link_url: `${site}/en-gb`,
           rejected_sites: ['elsewhere-trading.co.uk', 7],
           status: 'verified',
           evidence: 'registry',
@@ -78,6 +79,7 @@ describe('makeReadReviewed', () => {
         url: null,
         // A row no review has confirmed, read from a row stored before the column or after.
         reviewedUrl: null,
+        linkUrl: null,
         rejectedSites: [],
         candidates: [`${site}/about`],
         companyStatus: 'active',
@@ -90,6 +92,7 @@ describe('makeReadReviewed', () => {
       source: 'cqc',
       url: site,
       reviewedUrl: site,
+      linkUrl: `${site}/en-gb`,
       // As the rejection module reads the list: strings alone.
       rejectedSites: ['elsewhere-trading.co.uk'],
       companyStatus: null,
@@ -161,7 +164,7 @@ describe('makeWriteConfirmed', () => {
     expect(calls).toHaveLength(1);
     // The mark is the row's own url, column to column: it cannot differ from what the gate compares.
     expect(flat(calls[0].text)).toBe(
-      'UPDATE company_websites SET reviewed_url = url, link_url = coalesce($1::text, link_url) WHERE company_number = $2 AND md5(company_websites::text) = $3 RETURNING company_number',
+      'UPDATE company_websites SET reviewed_url = url, link_url = $1::text WHERE company_number = $2 AND md5(company_websites::text) = $3 RETURNING company_number',
     );
     expect(calls[0].params).toEqual([
       `${site}/en-gb`,
@@ -170,11 +173,12 @@ describe('makeWriteConfirmed', () => {
     ]);
   });
 
-  test('a list with no link page keeps the link the row has', async () => {
+  test('writes the link its plan carries, and none when the plan carries none', async () => {
+    // The plan decides what link the row is left with; the statement keeps nothing of its own.
     const { sql, calls } = makeFakeSql([{ company_number: '01234567' }]);
     await makeWriteConfirmed(sql)(snapshot, { url: site, linkUrl: null });
     expect(calls[0].params[0]).toBeNull();
-    expect(calls[0].text).toContain('coalesce($1::text, link_url)');
+    expect(calls[0].text).not.toContain('coalesce');
   });
 
   test('a row changed since it was read is left alone and reported', async () => {

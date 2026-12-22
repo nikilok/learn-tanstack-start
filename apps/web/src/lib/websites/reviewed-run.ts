@@ -50,6 +50,8 @@ export type ListRules = {
   ): RowRefusal | ConfirmRefusal | null;
   /** The address that is fetched, written and linked below. */
   addressOf(row: ReviewedRow, entry: ReviewedEntry): string;
+  /** The link a row is left with when the list gives none. */
+  keptLink(row: ReviewedRow): string | null;
   /** Why the address's page as fetched holds the site back, or null. */
   holdOf(
     row: ReviewedRow,
@@ -63,6 +65,8 @@ export const FILLING: ListRules = {
   refusals: ['not_search', 'taken', 'inactive', 'not_stored', 'not_named'],
   refusalOf,
   addressOf: (_row, entry) => entry.url,
+  // A row that held no site has no link worth keeping.
+  keptLink: () => null,
   holdOf: (row, _address, page) => holdOf(row, page),
 };
 
@@ -72,6 +76,7 @@ export const CONFIRMING: ListRules = {
   refusalOf: (row, entry) => confirmRefusalOf(row, entry),
   // The row's own spelling of the site: the one the gate compares.
   addressOf: (row, entry) => row.url ?? entry.url,
+  keptLink: (row) => row.linkUrl,
   holdOf: (_row, address, page) => confirmHoldOf(address, page),
 };
 
@@ -163,16 +168,17 @@ export async function planReviewed(
         outcome = rules.holdOf(row, address, home) ?? 'ready';
       }
       if (outcome === 'ready') {
-        let linkUrl = entry.linkUrl;
-        if (linkUrl !== null) {
-          const link = linkUrl;
+        // The plan says what link the row is left with: the listed one, or with none listed the one its kind of list keeps.
+        let linkUrl = entry.linkUrl ?? rules.keptLink(row);
+        if (entry.linkUrl !== null) {
+          const link = entry.linkUrl;
           // A link off the address as written is never read: the page would not be linked to.
           let holds = isPageOf(address, link);
           if (holds) {
             await deps.sleep(deps.delayMs);
             holds = linkHolds(address, await read(() => deps.fetchPage(link)));
           }
-          // A link that does not hold is dropped; the site is still written.
+          // A listed link that does not hold is dropped, and no earlier link stands in for it; the site is still written.
           if (!holds) {
             linkUrl = null;
             linkDropped = true;

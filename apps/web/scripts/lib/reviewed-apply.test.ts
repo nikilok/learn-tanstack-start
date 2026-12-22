@@ -37,6 +37,7 @@ const listed = (
     evidence: 'none',
     url: null,
     reviewedUrl: null,
+    linkUrl: null,
     rejectedSites: [],
     candidates: [`${site}/about`],
     companyStatus: 'active',

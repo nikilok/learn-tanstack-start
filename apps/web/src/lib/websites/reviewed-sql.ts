@@ -41,6 +41,7 @@ export function makeReadReviewed(sql: Sql) {
           evidence: stored.evidence as string,
           url: (stored.url as string | null) ?? null,
           reviewedUrl: (stored.reviewed_url as string | null) ?? null,
+          linkUrl: (stored.link_url as string | null) ?? null,
           rejectedSites: rejectedSitesOf(stored.rejected_sites),
           candidates: stored.candidates,
           companyStatus: (r.company_status as string | null) ?? null,
@@ -76,7 +77,7 @@ export function makeWriteReviewed(sql: Sql) {
   };
 }
 
-/** Mark the site a row holds as confirmed, and set its link where one is given; nothing else of the row is written. */
+/** Mark the site a row holds as confirmed, and leave it the link its plan carries; nothing else of the row is written. */
 export function makeWriteConfirmed(sql: Sql) {
   return async (
     row: { companyNumber: string; rowHash: string },
@@ -85,7 +86,7 @@ export function makeWriteConfirmed(sql: Sql) {
     const updated = await sql`
       UPDATE company_websites SET
         reviewed_url = url,
-        link_url     = coalesce(${write.linkUrl}::text, link_url)
+        link_url     = ${write.linkUrl}::text
       WHERE company_number = ${row.companyNumber}
         AND md5(company_websites::text) = ${row.rowHash}
       RETURNING company_number

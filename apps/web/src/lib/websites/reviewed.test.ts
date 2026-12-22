@@ -35,6 +35,7 @@ const row = (over: Partial<ReviewedRow> = {}): ReviewedRow => ({
   evidence: 'none',
   url: null,
   reviewedUrl: null,
+  linkUrl: null,
   rejectedSites: [],
   candidates: [
     'https://www.harrowbyjoinery.co.uk/about-us',
@@ -632,6 +633,26 @@ describe('servedAt', () => {
     ]) {
       expect(servedAt(north, served)).toBe(false);
     }
+  });
+
+  test('a port is part of the address: a page on another port is another page', () => {
+    // A scheme's own port reads as none, so the scheme may still differ.
+    const onPort = 'https://www.harrowbyjoinery.co.uk:8443/branches/north';
+    expect(servedAt(onPort, `${onPort}/`)).toBe(true);
+    expect(servedAt(onPort, north)).toBe(false);
+    expect(servedAt(north, onPort)).toBe(false);
+    expect(
+      servedAt(onPort, 'https://www.harrowbyjoinery.co.uk:9443/branches/north'),
+    ).toBe(false);
+    expect(
+      servedAt(north, 'https://www.harrowbyjoinery.co.uk:443/branches/north'),
+    ).toBe(true);
+    expect(
+      servedAt(north, 'http://www.harrowbyjoinery.co.uk:80/branches/north'),
+    ).toBe(true);
+    expect(servedAt(site, 'https://www.harrowbyjoinery.co.uk:8443/')).toBe(
+      false,
+    );
   });
 
   test('a site held at its root is served by any page of the site', () => {

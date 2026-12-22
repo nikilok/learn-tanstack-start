@@ -15,6 +15,7 @@ import {
   type ReviewedPage,
   type ReviewedRow,
   refusalOf,
+  servedAt,
 } from './reviewed';
 
 const site = 'https://www.harrowbyjoinery.co.uk';
@@ -399,6 +400,18 @@ describe('linkHolds', () => {
     ).toBe(true);
   });
 
+  test('drops one served outside an address that has a path', () => {
+    const north = `${site}/branches/north`;
+    expect(linkHolds(north, pageOf(2_000, `${north}/contact`))).toBe(true);
+    for (const served of [
+      `${site}/contact`,
+      `${site}/branches/south/contact`,
+      `${site}/`,
+    ]) {
+      expect(linkHolds(north, pageOf(2_000, served))).toBe(false);
+    }
+  });
+
   test('drops one that did not load or landed on another site', () => {
     expect(linkHolds(site, { ok: false })).toBe(false);
     expect(
@@ -542,6 +555,91 @@ describe('isPageOf', () => {
     // A host that only begins with the address is another origin.
     expect(isPageOf(site, `${site}.example.com/contact`)).toBe(false);
     expect(isPageOf('not a url', 'not a url/contact')).toBe(false);
+  });
+
+  test('a link is written as it resolves: a dot segment would leave the address', () => {
+    // `/branches/north/../south` begins with the address and resolves beside it.
+    const north = `${site}/branches/north`;
+    for (const tail of [
+      '/../south/contact',
+      '/%2e%2e/south/contact',
+      '/%2E%2E/south',
+      '/a/../../south',
+      '/..\\south',
+      '/./contact',
+      '/contact/..',
+    ]) {
+      expect(isPageOf(north, `${north}${tail}`)).toBe(false);
+    }
+    // On a site's root too: the link is stored and rendered as written.
+    expect(isPageOf(site, `${site}/../contact`)).toBe(false);
+    for (const tail of ['/contact', '/contact/', '/a/b-c_d/caf%C3%A9']) {
+      expect(isPageOf(north, `${north}${tail}`)).toBe(true);
+    }
+  });
+
+  test('both kinds of list refuse such a link', () => {
+    const north = `${site}/branches/north`;
+    expect(
+      parseConfirmed([
+        {
+          companyNumber: '01234567',
+          url: north,
+          linkUrl: `${north}/../south/contact`,
+          fact: 'a fact',
+        },
+      ]),
+    ).toBe('entry 1: linkUrl must be a page of the site, a path below url');
+    expect(
+      parseReviewed([
+        {
+          companyNumber: '01234567',
+          url: site,
+          linkUrl: `${site}/en-gb/../../elsewhere`,
+          fact: 'a fact',
+        },
+      ]),
+    ).toBe('entry 1: linkUrl must be a page of the site, a path below url');
+  });
+});
+
+describe('servedAt', () => {
+  const north = `${site}/branches/north`;
+
+  test('an address with a path is served at that path or below it', () => {
+    for (const served of [
+      north,
+      `${north}/`,
+      `${north}/contact`,
+      // The spellings a site may answer under: the www, the scheme, the case.
+      'http://harrowbyjoinery.co.uk/branches/north',
+      'https://www.harrowbyjoinery.co.uk/Branches/North/',
+    ]) {
+      expect(servedAt(north, served)).toBe(true);
+    }
+  });
+
+  test('another page of the same host is not the address', () => {
+    // A branch page that now forwards to a sibling, or to the site's home.
+    for (const served of [
+      `${site}/branches/south`,
+      `${site}/branches/northern`,
+      `${site}/branches`,
+      `${site}/`,
+      site,
+      'https://www.elsewhere-trading.co.uk/branches/north',
+      'not a url',
+    ]) {
+      expect(servedAt(north, served)).toBe(false);
+    }
+  });
+
+  test('a site held at its root is served by any page of the site', () => {
+    for (const served of [site, `${site}/`, `${site}/home`, `${site}/en-gb/`]) {
+      expect(servedAt(site, served)).toBe(true);
+      expect(servedAt(`${site}/`, served)).toBe(true);
+    }
+    expect(servedAt(site, 'https://www.elsewhere-trading.co.uk/')).toBe(false);
   });
 });
 
@@ -758,6 +856,24 @@ describe('confirmHoldOf', () => {
         pageOf(2_000, 'https://www.yell.com/biz/quillmere-care'),
       ),
     ).toBe('directory');
+  });
+
+  test('holds an address whose page is now served at another page of its host', () => {
+    // The mark is for the address the row holds: a branch page that forwards
+    // to a sibling or to the home page is a page nobody reviewed for it.
+    const home = `${group}/homes/harrowby`;
+    for (const served of [
+      `${group}/homes/quillmere`,
+      `${group}/homes`,
+      `${group}/`,
+    ]) {
+      expect(confirmHoldOf(home, pageOf(2_000, served))).toBe(
+        'served_elsewhere',
+      );
+    }
+    for (const served of [home, `${home}/`, `${home}/visiting`]) {
+      expect(confirmHoldOf(home, pageOf(2_000, served))).toBeNull();
+    }
   });
 
   test('holds a page that did not load, is thin, parked or a bot challenge', () => {

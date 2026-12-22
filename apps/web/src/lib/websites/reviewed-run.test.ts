@@ -432,6 +432,65 @@ describe('planReviewed, confirming the sites rows hold', () => {
     expect([...plan.writes.keys()]).toEqual(['04444444']);
   });
 
+  test('an address whose page is now served at another page of its host is held, and nothing is marked', async () => {
+    const home = `${group}/homes/harrowby`;
+    const pages = [
+      real(`${group}/`),
+      real(`${group}/homes/fernbrook`),
+      real(`${home}/`),
+    ];
+    let next = 0;
+    const numbers = ['01234567', '02222222', '03333333'];
+    const h = harness(
+      numbers.map((n) => held(n, { url: home })),
+      { fetchSite: async () => pages[next++] },
+    );
+    const plan = await planReviewed(
+      numbers.map((companyNumber) => entry({ companyNumber, url: home })),
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results.map((r) => r.outcome)).toEqual([
+      'served_elsewhere',
+      'served_elsewhere',
+      'ready',
+    ]);
+    expect([...plan.writes.keys()]).toEqual(['03333333']);
+  });
+
+  test('a link that resolves outside the address is dropped unread, however it is written', async () => {
+    // The list's parser refuses one; a plan built another way must not keep it either.
+    const home = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { url: home })]);
+    const plan = await planReviewed(
+      [entry({ url: home, linkUrl: `${home}/../fernbrook/contact` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results).toEqual([
+      { companyNumber: '01234567', outcome: 'ready', linkDropped: true },
+    ]);
+    expect(plan.writes.get('01234567')).toEqual({ url: home, linkUrl: null });
+    expect(h.fetched).toEqual([`site ${home}`]);
+  });
+
+  test('a link page the site serves outside the address is dropped', async () => {
+    const home = `${group}/homes/harrowby`;
+    const h = harness([held('01234567', { url: home })], {
+      fetchPage: async () => real(`${group}/contact`),
+    });
+    const plan = await planReviewed(
+      [entry({ url: home, linkUrl: `${home}/contact` })],
+      h.deps,
+      CONFIRMING,
+    );
+    expect(plan.results[0]).toMatchObject({
+      outcome: 'ready',
+      linkDropped: true,
+    });
+    expect(plan.writes.get('01234567')).toEqual({ url: home, linkUrl: null });
+  });
+
   test('keeps a link page below the address the row holds', async () => {
     const h = harness([held('01234567')]);
     const plan = await planReviewed(

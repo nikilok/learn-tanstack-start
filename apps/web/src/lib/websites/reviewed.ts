@@ -102,12 +102,17 @@ function isStoredAddress(url: string): boolean {
   return normalised !== null && normalised === url.replace(/^http:/, 'https:');
 }
 
-/** Whether a link is a page below an address, on its origin: a path only, no query or fragment. */
+/** Whether a link is a page below an address, on its origin: a path only, no query or fragment, written as it resolves. */
 export function isPageOf(url: string, link: string): boolean {
   if (link.length > MAX_LINK_LENGTH || /[\s?#]/.test(link)) return false;
   if (!link.startsWith(`${url}/`) || link === `${url}/`) return false;
   try {
-    return new URL(link).origin === new URL(url).origin;
+    const page = new URL(link);
+    // A dot segment, plain or encoded, resolves to a page outside the address.
+    return (
+      page.origin === new URL(url).origin &&
+      page.origin + page.pathname === link
+    );
   } catch {
     return false;
   }
@@ -249,6 +254,25 @@ export function siteHost(url: string): string {
   }
 }
 
+/** A url's path as two pages are compared: lower case, without a trailing slash; '' for a site's root or a url that will not parse. */
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** Whether a page was served on an address's site, at the address or below it; any page of the site when the address is its root. */
+export function servedAt(address: string, served: string): boolean {
+  const host = siteHost(served);
+  if (!host || host !== siteHost(address)) return false;
+  const at = pathOf(address);
+  const page = pathOf(served);
+  // A root's path is '', so every page of the site is below it.
+  return page === at || page.startsWith(`${at}/`);
+}
+
 /** Why a page's text is not one to link to, or null when it reads as a page. */
 function textHold(text: string): 'unread' | 'holding_page' | 'thin' | null {
   if (looksChallenged(text)) return 'unread';
@@ -278,8 +302,8 @@ export function confirmHoldOf(
   if (!page.ok) return 'unread';
   const host = siteHost(page.url);
   if (host && isAggregatorHost(host)) return 'directory';
-  // The served host: an address that forwards elsewhere serves another's page.
-  if (!host || host !== siteHost(url)) return 'served_elsewhere';
+  // An address that forwards to another site, or to another page of its own, serves a page nobody reviewed.
+  if (!servedAt(url, page.url)) return 'served_elsewhere';
   return textHold(visibleText(page.html));
 }
 
@@ -287,7 +311,7 @@ export function confirmHoldOf(
 export function linkHolds(url: string, page: ReviewedPage): boolean {
   return (
     page.ok &&
-    siteHost(page.url) === siteHost(url) &&
+    servedAt(url, page.url) &&
     textHold(visibleText(page.html)) === null
   );
 }

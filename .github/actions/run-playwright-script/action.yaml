@@ -57,6 +57,8 @@ runs:
         EXTRA_ENV_FILE: ${{ steps.extra-env.outputs.file }}
         RESOLVED_IMAGE: ${{ steps.resolve-image.outputs.image }}
       run: |
+        # The same Bun as every other job: the installer fetches the latest unless told.
+        BUN_VERSION=$(jq -er '.packageManager | select(startswith("bun@")) | ltrimstr("bun@")' "${WORKSPACE}/package.json")
         OUTPUT=$(docker run --rm \
           --network host \
           -v "${WORKSPACE}":/work \
@@ -65,12 +67,13 @@ runs:
           -e GITHUB_ACTIONS=true \
           -e GITHUB_PACKAGES_TOKEN \
           -e SCRIPT_COMMAND="${SCRIPT_COMMAND}" \
+          -e BUN_VERSION="${BUN_VERSION}" \
           --env-file "${EXTRA_ENV_FILE}" \
           "${RESOLVED_IMAGE}" \
           bash -c '
             # Install unzip (required by Bun installer) and Bun
             apt-get update -qq && apt-get install -y -qq unzip > /dev/null 2>&1
-            curl -fsSL https://bun.sh/install | bash
+            curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
             export PATH="$HOME/.bun/bin:$PATH"
             cd apps/web
             bun install --frozen-lockfile

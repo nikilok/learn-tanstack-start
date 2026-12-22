@@ -255,8 +255,8 @@ export const REVIEWED_URL_EVIDENCE: WebsiteEvidence[] = [
   'postcode_on_page',
 ];
 
-/** Whether a site a review confirmed on its row publishes at all: off until the first confirmed rows are read back. */
-export const REVIEWED_URL_PUBLISHES: boolean = false;
+/** Whether a site a review confirmed on its row publishes at all: on since the first confirmed rows were read back; off withdraws every one at once. */
+export const REVIEWED_URL_PUBLISHES: boolean = true;
 
 /** A row at one of those tiers whose url is the one a review confirmed, while the company is active; a url changed since fails it. */
 function reviewedUrlArm(): SQL {

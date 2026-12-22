@@ -1,7 +1,7 @@
 {
   "regions": ["lhr1"],
   "outputDirectory": ".vercel/output",
-  "installCommand": "bun install --frozen-lockfile",
+  "installCommand": "BUN=$(node -p \"require('../../package.json').packageManager\") && bunx \"$BUN\" install --frozen-lockfile",
   "ignoreCommand": "sh \"$(git rev-parse --show-toplevel)/apps/web/scripts/vercel-ignore.sh\"",
   "rewrites": [
     {

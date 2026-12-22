@@ -7,9 +7,9 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "lint": "oxlint",
+    "lint": "bun lint",
     "test": "bun test",
-    "lint:fix": "oxlint --fix",
+    "lint:fix": "bun lint --fix",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {}

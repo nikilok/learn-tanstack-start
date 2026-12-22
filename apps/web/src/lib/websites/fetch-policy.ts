@@ -208,7 +208,7 @@ export function parseRobots(body: string, agent: string): RobotsRules {
  *
  * Stripping only a TRAILING `*` and then using startsWith left every
  * mid-string wildcard as a literal that could never match, so standard and
- * widely used forms — `Disallow: /*​/private`, `Disallow: /*?` — were silently
+ * widely used forms — `Disallow: /*.pdf`, `Disallow: /*?` — were silently
  * ignored and we crawled paths the operator had explicitly closed.
  */
 function robotsPattern(pattern: string): {

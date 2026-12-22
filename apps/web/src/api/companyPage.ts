@@ -69,9 +69,8 @@ const fetchCompanyPage = createIsomorphicFn()
       throw safe;
     }
   })
-  .client(
-    async (slug: string): Promise<CompanyPage> =>
-      pageOf(await getCompanyPage({ data: { slug } })),
+  .client(async (slug: string): Promise<CompanyPage> =>
+    pageOf(await getCompanyPage({ data: { slug } })),
   );
 
 /** React Query options for a company page's data, fresh and kept for as long as `companyPageCache` says. */

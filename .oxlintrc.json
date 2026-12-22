@@ -1,6 +1,13 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "react", "import"],
+  // React Compiler's rules. The app does not use the compiler, and existing components break them.
+  "rules": {
+    "react/immutability": "off",
+    "react/incompatible-library": "off",
+    "react/purity": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off"
+  },
   "categories": {
     "correctness": "error"
   },

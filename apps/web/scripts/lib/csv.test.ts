@@ -111,7 +111,7 @@ describe('fromCsv', () => {
 
 describe('fromCsv — files a spreadsheet actually writes', () => {
   test('survives the UTF-8 BOM Excel and Numbers prepend', () => {
-    // Left in, the first header cell is "﻿company_number", so every row's
+    // Left in, the first header cell is "\uFEFFcompany_number", so every row's
     // company_number is undefined — and `malformed` stays empty, so the
     // corruption check that exists to catch this passes it through.
     const parsed = fromCsv('﻿company_number,url\n03260168,https://x.co.uk\n');

@@ -157,13 +157,11 @@ describe('applyPromotion — public_body promotion shape', () => {
       queryUsed: 'NHS BRISTOL ICB',
     };
     const deps = makeDeps({
-      commitPromotion: mock(
-        async (): Promise<CommitPromotionResult> => ({
-          organisationName: 'ACME LTD',
-          newCompanyNumber: null,
-          newMatchMethod: 'public_body',
-        }),
-      ),
+      commitPromotion: mock(async (): Promise<CommitPromotionResult> => ({
+        organisationName: 'ACME LTD',
+        newCompanyNumber: null,
+        newMatchMethod: 'public_body',
+      })),
     });
 
     const result = await applyPromotion(e, p, 'phase5_sweep_no_match', deps);

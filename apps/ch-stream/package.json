@@ -5,8 +5,8 @@
   "scripts": {
     "start": "bun src/index.ts",
     "dev": "bun --env-file=.env.local --watch src/index.ts --dry-run",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

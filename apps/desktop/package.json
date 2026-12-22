@@ -16,8 +16,8 @@
     "package:dir": "electron-vite build && electron-builder --dir",
     "package:win-zip": "electron-vite build && electron-builder --win zip --x64 --publish never",
     "package:mac-dmg": "electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --publish never -c.mac.notarize=false",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

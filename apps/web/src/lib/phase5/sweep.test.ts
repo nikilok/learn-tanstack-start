@@ -396,12 +396,10 @@ describe('sweep — lock_missed handling', () => {
     const deps = makeDeps({
       selectRows: mock(async () => [r]),
       resolveSponsor: mock(async () => verifiedExact()),
-      applyPromotion: mock(
-        async (): Promise<ApplyResult> => ({
-          ok: false,
-          reason: 'lock_missed',
-        }),
-      ),
+      applyPromotion: mock(async (): Promise<ApplyResult> => ({
+        ok: false,
+        reason: 'lock_missed',
+      })),
     });
 
     const summary = await sweep({ tier: 'no_match', maxRows: 10 }, deps);
@@ -430,12 +428,10 @@ describe('sweep — lock_missed handling', () => {
         matchScore: null,
         queryUsed: 'ACME LTD',
       })),
-      bumpVerifiedAt: mock(
-        async (): Promise<ApplyResult> => ({
-          ok: false,
-          reason: 'lock_missed',
-        }),
-      ),
+      bumpVerifiedAt: mock(async (): Promise<ApplyResult> => ({
+        ok: false,
+        reason: 'lock_missed',
+      })),
     });
 
     const summary = await sweep({ tier: 'no_match', maxRows: 10 }, deps);
@@ -637,12 +633,10 @@ describe('sweep — a join on an overseas company whose own establishment is pro
         kind: 'held' as const,
         reason: 'site_bound' as const,
       })),
-      bumpVerifiedAt: mock(
-        async (): Promise<ApplyResult> => ({
-          ok: false,
-          reason: 'lock_missed',
-        }),
-      ),
+      bumpVerifiedAt: mock(async (): Promise<ApplyResult> => ({
+        ok: false,
+        reason: 'lock_missed',
+      })),
     });
 
     const summary = await sweep({ tier: 'exact', maxRows: 10 }, deps);

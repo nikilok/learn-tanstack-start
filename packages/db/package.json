@@ -9,8 +9,8 @@
     "./constants": "./src/constants.ts"
   },
   "scripts": {
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

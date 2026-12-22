@@ -36,7 +36,7 @@ describe('the desktop hat season', () => {
 
   test('decides every day of two years as the web does', () => {
     const days: Date[] = [];
-    for (let d = new Date(2026, 0, 1, 12); d.getFullYear() < 2028; ) {
+    for (let d = new Date(2026, 0, 1, 12); d.getFullYear() < 2028;) {
       days.push(d);
       d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12);
     }

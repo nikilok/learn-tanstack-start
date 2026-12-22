@@ -36,10 +36,10 @@ jobs:
       - name: Typecheck (tsc)
         run: bun run typecheck
 
-      - name: Lint (oxlint)
+      - name: Lint (bun lint)
         run: bun lint
 
-      - name: Format check (oxfmt)
+      - name: Format check (bun fmt)
         run: bun format:check
 
       - name: Unit tests (turbo)

@@ -105,16 +105,14 @@ async function loadReleases(onlyPublic = false): Promise<DesktopRelease[]> {
     });
   }
 
-  return [...releaseById.values()].map(
-    (r): DesktopRelease => ({
-      version: r.version,
-      channel: r.channel,
-      notes: r.notes,
-      visibility: r.visibility === 'public' ? 'public' : 'private',
-      publishedAt: r.publishedAt.toISOString(),
-      assets: byRelease.get(r.id) ?? emptyGroups(),
-    }),
-  );
+  return [...releaseById.values()].map((r): DesktopRelease => ({
+    version: r.version,
+    channel: r.channel,
+    notes: r.notes,
+    visibility: r.visibility === 'public' ? 'public' : 'private',
+    publishedAt: r.publishedAt.toISOString(),
+    assets: byRelease.get(r.id) ?? emptyGroups(),
+  }));
 }
 
 /**

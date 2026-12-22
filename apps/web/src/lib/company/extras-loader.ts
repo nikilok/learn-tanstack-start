@@ -11,7 +11,9 @@ export const EXTRAS_REFUSAL_FRESH_MS = 10 * 60 * 1000;
  */
 export function companyExtrasCache() {
   return {
-    staleTime: (query: { state: { data: CompanyExtras | null | undefined } }) =>
+    staleTime: (query: {
+      state: { data: CompanyExtras | null | undefined };
+    }) =>
       query.state.data ? Number.POSITIVE_INFINITY : EXTRAS_REFUSAL_FRESH_MS,
     gcTime: PAGE_KEPT_MS,
   };

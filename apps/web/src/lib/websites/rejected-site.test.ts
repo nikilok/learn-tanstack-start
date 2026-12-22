@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isOnSite, rejectedSitesOf, rejectSite } from './rejected-site';
+import {
+  isOnSite,
+  isRejected,
+  rejectedSitesOf,
+  rejectSite,
+} from './rejected-site';
 
 // A club matched to its community trust's site, which search banked several times.
 const trust = 'https://www.club-trust.org';
@@ -24,6 +29,7 @@ describe('rejectSite', () => {
       stripped: true,
       candidates: ['https://www.club.co.uk/'],
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
   });
 
@@ -34,6 +40,7 @@ describe('rejectSite', () => {
       stripped: true,
       candidates: ['https://www.club.co.uk/'],
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
   });
 
@@ -43,6 +50,7 @@ describe('rejectSite', () => {
       stripped: true,
       candidates: ['https://www.club.co.uk/'],
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
   });
 
@@ -54,12 +62,14 @@ describe('rejectSite', () => {
       stripped: false,
       candidates,
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
     expect(rejectSite(row(null, null), trust)).toEqual({
       reset: false,
       stripped: false,
       candidates: null,
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
   });
 
@@ -96,11 +106,75 @@ describe('rejectSite', () => {
       stripped: false,
       candidates: null,
       rejectedSites: ['club-trust.org'],
+      unmarked: false,
     });
+  });
+
+  test('a row a review marked at the site loses the mark with it', () => {
+    // A site judged not the company's is no longer one a review confirmed: a
+    // later import of the same address must not render on the old mark.
+    for (const reviewedUrl of [
+      trust,
+      'https://club-trust.org',
+      'http://www.club-trust.org/about',
+      'https://shop.club-trust.org',
+    ]) {
+      expect(
+        rejectSite({ ...row(trust, banked), reviewedUrl }, trust),
+      ).toMatchObject({ reset: true, unmarked: true });
+    }
+  });
+
+  test('a mark on another site is kept', () => {
+    for (const reviewedUrl of [
+      'https://www.club.co.uk',
+      'https://notclub-trust.org',
+      null,
+      undefined,
+    ]) {
+      expect(
+        rejectSite({ ...row(trust, banked), reviewedUrl }, trust),
+      ).toMatchObject({ reset: true, unmarked: false });
+    }
+  });
+
+  test('a row clean of the site but still marked at it is not left as it is', () => {
+    const kept = {
+      ...row(null, []),
+      rejectedSites: ['club-trust.org'],
+      reviewedUrl: trust,
+    };
+    expect(rejectSite(kept, trust)).toEqual({
+      reset: false,
+      stripped: false,
+      candidates: [],
+      rejectedSites: ['club-trust.org'],
+      unmarked: true,
+    });
+    // With its mark elsewhere, or none, the row shows the rejection in full.
+    expect(
+      rejectSite({ ...kept, reviewedUrl: 'https://www.club.co.uk' }, trust),
+    ).toBeNull();
+    expect(rejectSite({ ...kept, reviewedUrl: null }, trust)).toBeNull();
   });
 
   test('the rejected site must be a URL', () => {
     expect(() => rejectSite(row(null, []), 'club-trust')).toThrow();
+  });
+});
+
+describe('isRejected', () => {
+  test('a url on a site the row keeps as rejected, or on a subdomain of one', () => {
+    const kept = ['club-trust.org', 'other-club.example'];
+    expect(isRejected(trust, kept)).toBe(true);
+    expect(isRejected('http://club-trust.org/about', kept)).toBe(true);
+    expect(isRejected('https://shop.club-trust.org', kept)).toBe(true);
+    expect(isRejected('https://www.club.co.uk', kept)).toBe(false);
+    expect(isRejected('https://notclub-trust.org', kept)).toBe(false);
+    // The parent of a rejected subdomain is another site.
+    expect(isRejected(trust, ['shop.club-trust.org'])).toBe(false);
+    expect(isRejected(trust, [])).toBe(false);
+    expect(isRejected('not a url', kept)).toBe(false);
   });
 });
 

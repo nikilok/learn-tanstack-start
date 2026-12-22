@@ -27,6 +27,7 @@ const listed = (
     url,
     candidates,
     rejectedSites: null,
+    reviewedUrl: null,
     rowHash: `hash-${companyNumber}`,
   },
 });

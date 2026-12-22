@@ -149,6 +149,16 @@
  *
  * `reviewed` publishes through an arm of the same shape, behind its own
  * switch, REVIEWED_PUBLISHES.
+ *
+ * A `registry` or `postcode_on_page` row no arm above admits publishes
+ * through its own arm once a review has confirmed the site it holds
+ * (reviewed_url, read only while it equals url), while the company is active
+ * and a sweep confirmed it live within NAMED_HOST_LIVE_DAYS, behind
+ * REVIEWED_URL_PUBLISHES. Measured 2026-12-22 on a seeded draw of 300 such
+ * rows (seed `reviewed-w21-2026-12-22`), of which two reviewers accepted 239:
+ * the owner's blind audit marked 106 of 107 right and 1 unsure. Of those on a
+ * host that does not name the company it marked 94 of 95 right, lower bound
+ * 95.4% with the unsure one counted as wrong.
  */
 
 import { companiesHouseProfiles, companyWebsites } from '@ss/db/schema';
@@ -211,16 +221,21 @@ export const ASSESSED_PUBLISHES: boolean = true;
 /** Whether `reviewed` rows publish at all: on since the first wave's audit cleared the tier; off withdraws every one at once. */
 export const REVIEWED_PUBLISHES: boolean = true;
 
+/** The row's company is active on the register. */
+function activeCompany(): SQL {
+  return sql`exists (select 1 from ${companiesHouseProfiles} where ${and(
+    eq(companiesHouseProfiles.companyNumber, companyWebsites.companyNumber),
+    eq(companiesHouseProfiles.companyStatus, 'active'),
+  )})`;
+}
+
 /** A search-found site chosen with no proof on it, at one tier, while its url's host names the company and the company is active. */
 function chosenSiteArm(evidence: 'assessed' | 'reviewed'): SQL {
   return and(
     eq(companyWebsites.source, 'search'),
     eq(companyWebsites.evidence, evidence),
     eq(companyWebsites.namedUrl, companyWebsites.url),
-    sql`exists (select 1 from ${companiesHouseProfiles} where ${and(
-      eq(companiesHouseProfiles.companyNumber, companyWebsites.companyNumber),
-      eq(companiesHouseProfiles.companyStatus, 'active'),
-    )})`,
+    activeCompany(),
   ) as SQL;
 }
 
@@ -234,8 +249,30 @@ function reviewedArm(): SQL {
   return chosenSiteArm('reviewed');
 }
 
+/** Tiers at which a review may confirm the site a row holds. */
+export const REVIEWED_URL_EVIDENCE: WebsiteEvidence[] = [
+  'registry',
+  'postcode_on_page',
+];
+
+/** Whether a site a review confirmed on its row publishes at all: off until the first confirmed rows are read back. */
+export const REVIEWED_URL_PUBLISHES: boolean = false;
+
+/** A row at one of those tiers whose url is the one a review confirmed, while the company is active; a url changed since fails it. */
+function reviewedUrlArm(): SQL {
+  return and(
+    inArray(companyWebsites.evidence, REVIEWED_URL_EVIDENCE),
+    eq(companyWebsites.reviewedUrl, companyWebsites.url),
+    activeCompany(),
+  ) as SQL;
+}
+
 /** Which switchable arms a gate carries; each defaults to its switch. */
-export type GateOptions = { assessed?: boolean; reviewed?: boolean };
+export type GateOptions = {
+  assessed?: boolean;
+  reviewed?: boolean;
+  reviewedUrl?: boolean;
+};
 
 /** A sweep checked the row within NAMED_HOST_LIVE_DAYS: read it live, or left it standing on its earlier proof (revalidate.ts). */
 function confirmedRecently(): SQL {
@@ -271,8 +308,7 @@ function confirmedRecently(): SQL {
 function gateWithStatusArm(
   statusArm: SQL,
   namedHost: SQL,
-  assessed: SQL | undefined,
-  reviewed: SQL | undefined,
+  switched: (SQL | undefined)[],
 ): SQL {
   return and(
     statusArm,
@@ -282,8 +318,7 @@ function gateWithStatusArm(
       sharedPostcodeArm(),
       nameAndPlaceArm(),
       namedHost,
-      assessed,
-      reviewed,
+      ...switched,
     ),
     isNotNull(companyWebsites.url),
   ) as SQL;
@@ -292,12 +327,17 @@ function gateWithStatusArm(
 export function publishableWebsiteGate({
   assessed = ASSESSED_PUBLISHES,
   reviewed = REVIEWED_PUBLISHES,
+  reviewedUrl = REVIEWED_URL_PUBLISHES,
 }: GateOptions = {}): SQL {
+  const recent = (arm: SQL) => and(arm, confirmedRecently()) as SQL;
   return gateWithStatusArm(
     eq(companyWebsites.status, 'verified') as SQL,
-    and(namedHostArm(), confirmedRecently()) as SQL,
-    assessed ? (and(assessedArm(), confirmedRecently()) as SQL) : undefined,
-    reviewed ? (and(reviewedArm(), confirmedRecently()) as SQL) : undefined,
+    recent(namedHostArm()),
+    [
+      assessed ? recent(assessedArm()) : undefined,
+      reviewed ? recent(reviewedArm()) : undefined,
+      reviewedUrl ? recent(reviewedUrlArm()) : undefined,
+    ],
   );
 }
 
@@ -316,8 +356,8 @@ export function publishableWebsiteGate({
  * a rotation later), `none`/`candidate`, an evidence demotion below the publishable
  * tiers, a postcode share above the limit on a host that does not name the
  * company, or a null URL. A stalled sweep is no loss, so the named-host,
- * assessed and reviewed arms keep their rows here however long ago their last
- * check was.
+ * assessed, reviewed and reviewed-url arms keep their rows here however long
+ * ago their last check was.
  * It never renders anything — the render gate is the only publish decision.
  */
 export const ANSWER_RETENTION_STATUSES = ['verified', 'unreachable'] as const;
@@ -325,11 +365,15 @@ export const ANSWER_RETENTION_STATUSES = ['verified', 'unreachable'] as const;
 export function answersRetentionGate({
   assessed = ASSESSED_PUBLISHES,
   reviewed = REVIEWED_PUBLISHES,
+  reviewedUrl = REVIEWED_URL_PUBLISHES,
 }: GateOptions = {}): SQL {
   return gateWithStatusArm(
     inArray(companyWebsites.status, [...ANSWER_RETENTION_STATUSES]) as SQL,
     namedHostArm(),
-    assessed ? assessedArm() : undefined,
-    reviewed ? reviewedArm() : undefined,
+    [
+      assessed ? assessedArm() : undefined,
+      reviewed ? reviewedArm() : undefined,
+      reviewedUrl ? reviewedUrlArm() : undefined,
+    ],
   );
 }

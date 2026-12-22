@@ -7,6 +7,7 @@
 import type { NeonQueryFunction } from '@ss/db/client';
 
 import { evidenceConfidence, statusForEvidence } from './decide';
+import { rejectedSitesOf } from './rejected-site';
 import { type ReviewedWrite, siteHost } from './reviewed';
 import type { ListedReviewed, WriteOutcome } from './reviewed-run';
 import { sponsorNamesColumnFor, sponsorNamesOf } from './sponsor-names';
@@ -39,6 +40,8 @@ export function makeReadReviewed(sql: Sql) {
           status: stored.status as string,
           evidence: stored.evidence as string,
           url: (stored.url as string | null) ?? null,
+          reviewedUrl: (stored.reviewed_url as string | null) ?? null,
+          rejectedSites: rejectedSitesOf(stored.rejected_sites),
           candidates: stored.candidates,
           companyStatus: (r.company_status as string | null) ?? null,
           companyName: (r.company_name as string | null) ?? '',
@@ -65,6 +68,24 @@ export function makeWriteReviewed(sql: Sql) {
         confidence    = ${evidenceConfidence('reviewed').toFixed(3)}::numeric,
         checked_at    = NULL,
         failure_count = 0
+      WHERE company_number = ${row.companyNumber}
+        AND md5(company_websites::text) = ${row.rowHash}
+      RETURNING company_number
+    `;
+    return updated.length > 0 ? 'written' : 'changed';
+  };
+}
+
+/** Mark the site a row holds as confirmed, and set its link where one is given; nothing else of the row is written. */
+export function makeWriteConfirmed(sql: Sql) {
+  return async (
+    row: { companyNumber: string; rowHash: string },
+    write: ReviewedWrite,
+  ): Promise<WriteOutcome> => {
+    const updated = await sql`
+      UPDATE company_websites SET
+        reviewed_url = url,
+        link_url     = coalesce(${write.linkUrl}::text, link_url)
       WHERE company_number = ${row.companyNumber}
         AND md5(company_websites::text) = ${row.rowHash}
       RETURNING company_number

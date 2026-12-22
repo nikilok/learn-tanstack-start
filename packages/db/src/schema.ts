@@ -467,6 +467,11 @@ export const companyWebsites = pgTable(
     // Derived: every sweep run refreshes it (lib/websites/named-url.ts), and the
     // publish gate reads it only while it still equals url.
     namedUrl: text('named_url'),
+    // The url as it was when a review accepted it as the company's site, else
+    // NULL. The publish gate reads it only while it still equals url, and every
+    // sweep run carries it to another spelling of the same site
+    // (lib/websites/reviewed-url.ts).
+    reviewedUrl: text('reviewed_url'),
     // The disclosure-walk version that last read this row (lib/websites/rewalk.ts).
     walkVersion: smallint('walk_version'),
     // Re-walks that could not read the row since its last completed walk.

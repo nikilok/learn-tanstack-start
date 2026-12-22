@@ -4,6 +4,7 @@ import { makeFakeSql } from './fake-sql';
 import {
   makeHeldElsewhere,
   makeReadReviewed,
+  makeWriteConfirmed,
   makeWriteReviewed,
 } from './reviewed-sql';
 
@@ -38,6 +39,8 @@ describe('makeReadReviewed', () => {
         stored: {
           company_number: '07654321',
           url: site,
+          reviewed_url: site,
+          rejected_sites: ['elsewhere-trading.co.uk', 7],
           status: 'verified',
           evidence: 'registry',
           source: 'cqc',
@@ -73,6 +76,9 @@ describe('makeReadReviewed', () => {
         status: 'none',
         evidence: 'none',
         url: null,
+        // A row no review has confirmed, read from a row stored before the column or after.
+        reviewedUrl: null,
+        rejectedSites: [],
         candidates: [`${site}/about`],
         companyStatus: 'active',
         companyName: 'Harrowby Joinery Ltd',
@@ -83,6 +89,9 @@ describe('makeReadReviewed', () => {
     expect(rows[1].row).toMatchObject({
       source: 'cqc',
       url: site,
+      reviewedUrl: site,
+      // As the rejection module reads the list: strings alone.
+      rejectedSites: ['elsewhere-trading.co.uk'],
       companyStatus: null,
       companyName: '',
       sponsorNames: [],
@@ -137,6 +146,64 @@ describe('makeWriteReviewed', () => {
       'url_pinned_at',
     ]) {
       expect(calls[0].text).not.toContain(column);
+    }
+  });
+});
+
+describe('makeWriteConfirmed', () => {
+  test('marks the url the row holds and sets the link, on the row as it was read', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '01234567' }]);
+    const outcome = await makeWriteConfirmed(sql)(snapshot, {
+      url: site,
+      linkUrl: `${site}/en-gb`,
+    });
+    expect(outcome).toBe('written');
+    expect(calls).toHaveLength(1);
+    // The mark is the row's own url, column to column: it cannot differ from what the gate compares.
+    expect(flat(calls[0].text)).toBe(
+      'UPDATE company_websites SET reviewed_url = url, link_url = coalesce($1::text, link_url) WHERE company_number = $2 AND md5(company_websites::text) = $3 RETURNING company_number',
+    );
+    expect(calls[0].params).toEqual([
+      `${site}/en-gb`,
+      '01234567',
+      snapshot.rowHash,
+    ]);
+  });
+
+  test('a list with no link page keeps the link the row has', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '01234567' }]);
+    await makeWriteConfirmed(sql)(snapshot, { url: site, linkUrl: null });
+    expect(calls[0].params[0]).toBeNull();
+    expect(calls[0].text).toContain('coalesce($1::text, link_url)');
+  });
+
+  test('a row changed since it was read is left alone and reported', async () => {
+    const { sql } = makeFakeSql([]);
+    expect(
+      await makeWriteConfirmed(sql)(snapshot, { url: site, linkUrl: null }),
+    ).toBe('changed');
+  });
+
+  test('writes nothing a sweep, an import or a walk reads the row by', async () => {
+    const { sql, calls } = makeFakeSql([{ company_number: '01234567' }]);
+    await makeWriteConfirmed(sql)(snapshot, { url: site, linkUrl: null });
+    const assigned = flat(calls[0].text).split(' WHERE ')[0];
+    for (const column of [
+      ' url =',
+      'status',
+      'evidence',
+      'confidence',
+      'checked_at',
+      'verified_at',
+      'failure_count',
+      'candidates',
+      'walk_version',
+      'walked_at',
+      'source',
+      'named_url',
+      'url_pinned_at',
+    ]) {
+      expect(assigned).not.toContain(column);
     }
   });
 });

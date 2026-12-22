@@ -5,9 +5,15 @@
  * the sweep proves by a number or postcode leaves the tier and renders on
  * that proof. Prints counts only.
  *
+ * With `--confirm` the list instead confirms the sites its rows already hold:
+ * each is marked on its row (reviewed_url), its link set where one is given,
+ * and nothing else of the row is written. A confirmed row renders only while
+ * its own arm is switched on.
+ *
  * Run from monorepo root:
  *   bun apps/web/scripts/apply-reviewed-websites.ts --list=reviewed.json --dry-run
  *   bun apps/web/scripts/apply-reviewed-websites.ts --list=reviewed.json --backup=backup.json --apply
+ *   bun apps/web/scripts/apply-reviewed-websites.ts --confirm --list=held.json --dry-run
  *
  * The list: [{ "companyNumber", "url", "linkUrl"?, "fact" }]. Without
  * `--apply` the run only plans; `--report=file` writes each outcome to a new file.
@@ -25,6 +31,7 @@ import { makeBackup } from '../src/lib/websites/rejected-site-run.ts';
 import {
   makeHeldElsewhere,
   makeReadReviewed,
+  makeWriteConfirmed,
   makeWriteReviewed,
 } from '../src/lib/websites/reviewed-sql.ts';
 import type { ReviewedPage } from '../src/lib/websites/reviewed.ts';
@@ -62,6 +69,7 @@ process.exitCode = await runReviewed(args, {
   heldElsewhere: makeHeldElsewhere(sql),
   backupTo: (path) => makeBackup(path, new Date()),
   write: makeWriteReviewed(sql),
+  confirm: makeWriteConfirmed(sql),
   // A new file only, as the backup is.
   writeReport: async (path, text) => writeFileSync(path, text, { flag: 'wx' }),
   log: (message) => console.log(`  ${message}`),

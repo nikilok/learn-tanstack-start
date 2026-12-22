@@ -17,6 +17,8 @@ export type RowSnapshot = {
   candidates: unknown;
   /** The sites the row keeps as rejected, as stored. */
   rejectedSites: unknown;
+  /** The url a review confirmed on the row, or null. */
+  reviewedUrl: string | null;
   /** `md5(row::text)` when it was backed up. */
   rowHash: string;
 };
@@ -55,6 +57,7 @@ export function makeReadListed(sql: Sql) {
           url: (stored.url as string | null) ?? null,
           candidates: stored.candidates,
           rejectedSites: stored.rejected_sites,
+          reviewedUrl: (stored.reviewed_url as string | null) ?? null,
           rowHash: r.row_hash as string,
         },
       };
@@ -85,6 +88,8 @@ export function makeRejectSite(sql: Sql) {
     }
     const candidates = asJson(change.candidates);
     const rejected = JSON.stringify(change.rejectedSites);
+    // The mark as the row holds it, or none once its site is rejected.
+    const reviewed = change.unmarked ? null : row.reviewedUrl;
     /** The outcome of a guarded write: `moved` when the row no longer hashes as backed up. */
     const written = (updated: unknown[], outcome: RejectOutcome) =>
       updated.length === 0 ? 'moved' : outcome;
@@ -103,6 +108,7 @@ export function makeRejectSite(sql: Sql) {
             failure_count  = 0,
             walk_attempts  = 0,
             url_pinned_at  = NULL,
+            reviewed_url   = ${reviewed}::text,
             candidates     = ${candidates}::jsonb,
             rejected_sites = ${rejected}::jsonb
           WHERE company_number = ${row.companyNumber}
@@ -116,6 +122,7 @@ export function makeRejectSite(sql: Sql) {
       return written(
         await sql`
           UPDATE company_websites SET
+            reviewed_url   = ${reviewed}::text,
             candidates     = ${candidates}::jsonb,
             rejected_sites = ${rejected}::jsonb
           WHERE company_number = ${row.companyNumber}
@@ -125,10 +132,12 @@ export function makeRejectSite(sql: Sql) {
         'stripped',
       );
     }
-    // Clean of the site already: only kept as rejected, so a later search cannot bank it.
+    // Clean of the site already: only kept as rejected, so a later search cannot bank it, and unmarked.
     return written(
       await sql`
-        UPDATE company_websites SET rejected_sites = ${rejected}::jsonb
+        UPDATE company_websites SET
+          reviewed_url   = ${reviewed}::text,
+          rejected_sites = ${rejected}::jsonb
         WHERE company_number = ${row.companyNumber}
           AND md5(company_websites::text) = ${row.rowHash}
         RETURNING company_number

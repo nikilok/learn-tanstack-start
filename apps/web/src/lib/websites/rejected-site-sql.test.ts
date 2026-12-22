@@ -15,6 +15,7 @@ const held = {
   url: trust,
   candidates,
   rejectedSites: null as unknown,
+  reviewedUrl: null as string | null,
   rowHash: 'e3b0c44298fc1c149afbf4c8996fb924',
 };
 // The same row backed up without the site on it, and keeping it as rejected.
@@ -44,6 +45,7 @@ describe('makeReadListed', () => {
     const registry = {
       company_number: '04567890',
       url: null,
+      reviewed_url: 'https://www.club.co.uk',
       candidates: null,
       source: 'cqc',
     };
@@ -64,6 +66,7 @@ describe('makeReadListed', () => {
     expect(rows.map((r) => r.source)).toEqual(['search', 'cqc']);
     expect(rows[0].snapshot).toEqual(held);
     expect(rows[1].snapshot.url).toBeNull();
+    expect(rows[1].snapshot.reviewedUrl).toBe('https://www.club.co.uk');
   });
 });
 
@@ -76,10 +79,12 @@ describe('makeRejectSite', () => {
     const text = flat(calls[0].text);
     expect(text).toContain("url = NULL, status = 'none', evidence = 'none'");
     // Every column it clears is in the hash: checked_at, verified_at and the rest.
-    expect(text).toContain(guard(3));
+    expect(text).toContain(guard(4));
     // Kept on the row, so a later search cannot bank the site again.
-    expect(text).toContain('rejected_sites = $2::jsonb');
+    expect(text).toContain('rejected_sites = $3::jsonb');
+    expect(text).toContain('reviewed_url = $1::text');
     expect(calls[0].params).toEqual([
+      null,
       JSON.stringify(['https://www.club.co.uk/']),
       rejected,
       '03260168',
@@ -98,8 +103,10 @@ describe('makeRejectSite', () => {
     );
     const text = flat(calls[0].text);
     const set = text.slice(text.indexOf(' SET '), text.indexOf(' WHERE '));
-    expect(set).toBe(' SET candidates = $1::jsonb, rejected_sites = $2::jsonb');
-    expect(text).toContain(guard(3));
+    expect(set).toBe(
+      ' SET reviewed_url = $1::text, candidates = $2::jsonb, rejected_sites = $3::jsonb',
+    );
+    expect(text).toContain(guard(4));
   });
 
   test('a row clean of the site is only given it to keep as rejected, under the same guard', async () => {
@@ -110,9 +117,11 @@ describe('makeRejectSite', () => {
     expect(calls).toHaveLength(1);
     const text = flat(calls[0].text);
     const set = text.slice(text.indexOf(' SET '), text.indexOf(' WHERE '));
-    expect(set).toBe(' SET rejected_sites = $1::jsonb');
-    expect(text).toContain(guard(2));
-    expect(calls[0].params).toEqual([rejected, '03260168', held.rowHash]);
+    expect(set).toBe(
+      ' SET reviewed_url = $1::text, rejected_sites = $2::jsonb',
+    );
+    expect(text).toContain(guard(3));
+    expect(calls[0].params).toEqual([null, rejected, '03260168', held.rowHash]);
     const moved = makeFakeSql([]);
     expect(await makeRejectSite(moved.sql)(stripped, trust)).toBe('moved');
   });
@@ -123,7 +132,7 @@ describe('makeRejectSite', () => {
       { ...clean, rejectedSites: ['other-club.example'] },
       trust,
     );
-    expect(calls[0].params[0]).toBe(
+    expect(calls[0].params[1]).toBe(
       JSON.stringify(['other-club.example', 'club-trust.org']),
     );
   });
@@ -158,6 +167,47 @@ describe('makeRejectSite', () => {
     expect(
       await makeRejectSite(sql)({ ...held, candidates: null }, trust),
     ).toBe('reset');
-    expect(calls[0].params[0]).toBeNull();
+    expect(calls[0].params.slice(0, 2)).toEqual([null, null]);
+  });
+
+  test('a row a review marked at the site is unmarked by every kind of write', async () => {
+    // Reset, stripped or only recorded: the mark goes in the same guarded statement.
+    for (const [snapshot, outcome] of [
+      [{ ...held, reviewedUrl: trust }, 'reset'],
+      [
+        { ...held, url: null, reviewedUrl: 'https://club-trust.org' },
+        'stripped',
+      ],
+      [{ ...clean, rejectedSites: null, reviewedUrl: trust }, 'recorded'],
+    ] as const) {
+      const { sql, calls } = makeFakeSql(written);
+      expect(await makeRejectSite(sql)(snapshot, trust)).toBe(outcome);
+      expect(flat(calls[0].text)).toContain('reviewed_url = $1::text');
+      expect(calls[0].params[0]).toBeNull();
+    }
+  });
+
+  test('a mark on another site is written back as it was', async () => {
+    const other = 'https://www.club.co.uk';
+    for (const snapshot of [
+      { ...held, reviewedUrl: other },
+      { ...held, url: null, reviewedUrl: other },
+      { ...clean, rejectedSites: null, reviewedUrl: other },
+    ]) {
+      const { sql, calls } = makeFakeSql(written);
+      await makeRejectSite(sql)(snapshot, trust);
+      expect(calls[0].params[0]).toBe(other);
+    }
+  });
+
+  test('a row clean of the site but still marked at it is unmarked, not reported unchanged', async () => {
+    const { sql, calls } = makeFakeSql(written);
+    expect(
+      await makeRejectSite(sql)({ ...clean, reviewedUrl: trust }, trust),
+    ).toBe('recorded');
+    const text = flat(calls[0].text);
+    expect(text).toContain('UPDATE company_websites SET');
+    expect(text).toContain(guard(3));
+    expect(calls[0].params).toEqual([null, rejected, '03260168', held.rowHash]);
   });
 });

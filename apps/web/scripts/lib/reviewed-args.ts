@@ -7,7 +7,8 @@
 import { parseStrictInt } from './script-utils.ts';
 
 /** Every argument the script reads. */
-const KNOWN_ARG = /^--(?:apply|dry-run|(?:list|backup|report|delay)=.*)$/;
+const KNOWN_ARG =
+  /^--(?:apply|confirm|dry-run|(?:list|backup|report|delay)=.*)$/;
 
 /** Pause before each fetch when none is given, in milliseconds. */
 export const DEFAULT_DELAY_MS = 400;
@@ -22,6 +23,8 @@ export type ReviewedArgs = {
   report?: string;
   /** Write; without it the run only plans. */
   apply: boolean;
+  /** The list confirms the sites its rows hold, where it otherwise gives sites to rows holding none. */
+  confirm: boolean;
   /** Pause before each fetch, in milliseconds. */
   delayMs: number;
 };
@@ -62,6 +65,7 @@ export function parseReviewedArgs(args: readonly string[]): ReviewedArgs {
     backup,
     report: valueOf(args, 'report'),
     apply,
+    confirm: args.includes('--confirm'),
     delayMs:
       delay === undefined ? DEFAULT_DELAY_MS : parseStrictInt(delay, 'delay'),
   };

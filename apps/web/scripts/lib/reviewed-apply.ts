@@ -5,12 +5,15 @@
 
 import {
   applyReviewed,
+  CONFIRMING,
+  FILLING,
   type PlanDeps,
   planReviewed,
   sharedInList,
   type WriteOutcome,
 } from '../../src/lib/websites/reviewed-run.ts';
 import {
+  parseConfirmed,
   parseReviewed,
   type ReviewedWrite,
 } from '../../src/lib/websites/reviewed.ts';
@@ -34,6 +37,11 @@ export type RunDeps = Omit<PlanDeps, 'crowdedHosts' | 'delayMs'> & {
     row: { companyNumber: string; rowHash: string },
     write: ReviewedWrite,
   ): Promise<WriteOutcome>;
+  /** Mark the site a row holds as confirmed. */
+  confirm(
+    row: { companyNumber: string; rowHash: string },
+    write: ReviewedWrite,
+  ): Promise<WriteOutcome>;
   /** Write the run's report to a new file. */
   writeReport(path: string, text: string): Promise<void>;
   log(message: string): void;
@@ -52,19 +60,25 @@ export async function runReviewed(
       return 1;
     }
   }
-  const entries = parseReviewed(await deps.readList(args.list));
+  const parse = args.confirm ? parseConfirmed : parseReviewed;
+  const entries = parse(await deps.readList(args.list));
   if (typeof entries === 'string') {
     deps.error(entries);
     return 1;
   }
-  const plan = await planReviewed(entries, {
-    read: deps.read,
-    crowdedHosts: await deps.crowdedHosts(),
-    fetchSite: deps.fetchSite,
-    fetchPage: deps.fetchPage,
-    sleep: deps.sleep,
-    delayMs: args.delayMs,
-  });
+  const plan = await planReviewed(
+    entries,
+    {
+      read: deps.read,
+      // Read only where a row's banked results are: a confirmed site is the row's own.
+      crowdedHosts: args.confirm ? new Set() : await deps.crowdedHosts(),
+      fetchSite: deps.fetchSite,
+      fetchPage: deps.fetchPage,
+      sleep: deps.sleep,
+      delayMs: args.delayMs,
+    },
+    args.confirm ? CONFIRMING : FILLING,
+  );
   deps.log(`listed: ${entries.length} ${JSON.stringify(plan.planned)}`);
   const shared = {
     in_list: sharedInList(entries),
@@ -85,7 +99,7 @@ export async function runReviewed(
 
   const { applied, backedUp, failure } = await applyReviewed(plan, {
     backup: deps.backupTo(args.backup),
-    write: deps.write,
+    write: args.confirm ? deps.confirm : deps.write,
   });
   deps.log(
     backedUp > 0 ? `backed up: ${backedUp} rows` : 'no backup was taken',

@@ -43,7 +43,8 @@ jobs:
   # Primary (and, on schedule, only) discovery: local Gemma 4 on a free Apple
   # Silicon runner (paravirtual Metal WebGPU). Pure-test phase: a gemma failure
   # fails the run visibly — no silent anthropic rescue. The anthropic job below
-  # stays reachable via workflow_dispatch provider=anthropic.
+  # stays reachable via workflow_dispatch provider=anthropic. The one case with
+  # a fallback is a run Gemma never got to start: see discover-csv-url-api.
   discover-csv-url-gemma:
     if: github.event.inputs.csv-url == '' && github.event.inputs.provider != 'anthropic'
     runs-on: macos-latest
@@ -115,6 +116,55 @@ jobs:
           echo "csv-url=$CSV_URL" >> "$GITHUB_OUTPUT"
           echo "Gemma found CSV URL: $CSV_URL"
 
+  # Covers a run where GitHub had no macOS runner to give and dropped the Gemma
+  # job after about 15 minutes in the queue. gov.uk publishes the same page as
+  # JSON with the CSV link as a field, so this needs no model and no GPU.
+  discover-csv-url-api:
+    needs: discover-csv-url-gemma
+    if: always() && needs.discover-csv-url-gemma.result != 'success' && needs.discover-csv-url-gemma.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      csv-url: ${{ steps.extract-url.outputs.csv-url }}
+    steps:
+      # The job's result reads the same for a missing runner, a timeout and an
+      # operator's Cancel. Only the reason GitHub attaches to the job tells them
+      # apart, and any other reason (a Gemma failure included) gets no fallback.
+      - name: Check that no macOS runner was assigned
+        id: reason
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          JOB_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "discover-csv-url-gemma") | .id')
+          REASON=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$JOB_ID/annotations" \
+            --jq '.[] | select(.annotation_level == "failure") | .message')
+          if ! grep -q 'not acquired by Runner' <<< "$REASON"; then
+            echo "::notice::The Gemma job was not dropped for want of a macOS runner, so there is no fallback"
+            exit 0
+          fi
+          echo "no-runner=true" >> "$GITHUB_OUTPUT"
+
+      - name: Read the CSV URL from the gov.uk content API
+        id: extract-url
+        if: steps.reason.outputs.no-runner == 'true'
+        env:
+          CONTENT_API_URL: https://www.gov.uk/api/content/government/publications/register-of-licensed-sponsors-workers
+        # Exactly one CSV, or none is taken: with two, picking one is a guess.
+        run: |
+          set -o pipefail
+          CSV_URL=$(curl -fsS --retry 3 --max-time 30 "$CONTENT_API_URL" \
+            | jq -r '[.details.attachments[] | select(.content_type == "text/csv") | .url] | if length == 1 then .[0] else "" end')
+          if ! [[ "$CSV_URL" =~ ^https://assets\.publishing\.service\.gov\.uk/[^[:space:]]+\.csv$ ]]; then
+            echo "::error::The gov.uk content API did not list exactly one CSV — re-dispatch with a manual csv-url"
+            exit 1
+          fi
+          echo "csv-url=$CSV_URL" >> "$GITHUB_OUTPUT"
+          echo "::notice::No macOS runner was available, so the CSV URL came from the gov.uk content API: $CSV_URL"
+
   # Anthropic discovery, kept intact but manual-only during the gemma pure-test
   # phase: runs for provider=anthropic dispatches, and gates the manual csv-url
   # path. Never fires on schedule.
@@ -173,10 +223,11 @@ jobs:
           echo "Found CSV URL: $CSV_URL"
 
   ingest:
-    needs: [discover-csv-url-gemma, discover-csv-url]
-    # One of the two discovery jobs is always skipped, so needs alone can't
-    # gate this — run when either produced a URL (skipped-job outputs read '').
-    if: always() && (needs.discover-csv-url-gemma.outputs.csv-url != '' || needs.discover-csv-url.outputs.csv-url != '')
+    needs: [discover-csv-url-gemma, discover-csv-url-api, discover-csv-url]
+    # At most one discovery job produces a URL and the others are skipped or
+    # failed, so needs alone can't gate this — run when any of them produced
+    # one (skipped-job outputs read '').
+    if: always() && (needs.discover-csv-url-gemma.outputs.csv-url != '' || needs.discover-csv-url-api.outputs.csv-url != '' || needs.discover-csv-url.outputs.csv-url != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -205,9 +256,10 @@ jobs:
         # POSTGRES_URL and repo-write credentials.
         env:
           POSTGRES_URL: ${{ secrets.POSTGRES_URL }}
-          # Gemma on schedule; the anthropic job's output covers provider=
-          # anthropic dispatches and the manual csv-url path.
-          CSV_URL: ${{ needs.discover-csv-url-gemma.outputs.csv-url || needs.discover-csv-url.outputs.csv-url }}
+          # Gemma on schedule, or the content API when it had no runner; the
+          # anthropic job's output covers provider=anthropic dispatches and the
+          # manual csv-url path.
+          CSV_URL: ${{ needs.discover-csv-url-gemma.outputs.csv-url || needs.discover-csv-url-api.outputs.csv-url || needs.discover-csv-url.outputs.csv-url }}
           FORCE_INGEST: ${{ github.event.inputs.force-ingest }}
           ALLOW_SHRINK: ${{ github.event.inputs.allow-shrink }}
         run: |

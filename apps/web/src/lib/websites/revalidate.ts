@@ -50,6 +50,8 @@ export type RevalidateInput = {
         status?: number;
         /** The reply was a bot challenge or a security service's block, not the page (looksChallenged, read by the fetcher). */
         challenged?: boolean;
+        /** A robots ban that is the site's own, not that of a site it forwards to (read by the fetcher). */
+        ownBan?: boolean;
       };
   /** Set when the company's registered number was found on a fetched page. */
   crnFoundAt?: string | null;
@@ -138,6 +140,8 @@ export type RevalidateResult = {
   hostAnswered: boolean;
   /** Set when the site answered with a challenge and nothing was read: the row was kept on its earlier proof, or put back on it by an operator's pass. */
   earlierProof?: 'kept' | 'relisted';
+  /** Set when the site's robots.txt kept our reader out and the row was kept on the owner's word. */
+  keptOnOwnersWord?: true;
   note: string;
 };
 
@@ -216,6 +220,9 @@ export const TERMINAL_EVIDENCE: ReadonlySet<WebsiteEvidence> = new Set([
  * (standsOnEarlierProof). The site stands and a browser passes, so a row a
  * pass verified within PROOF_STANDS_DAYS keeps its standing, unstamped. A
  * bare 403 or a robots ban still fails: an emptied host sends the same.
+ *
+ * A third is the owner's alone: a robots ban leaves a site they pinned and
+ * that was verified within PROOF_STANDS_DAYS listed (standsOnOwnersWord).
  */
 const ANSWERED_BUT_UNREAD = new Set<RevalidateFailure>([
   'blocked_by_robots',
@@ -242,8 +249,18 @@ function declinedOurCrawler(
   return DECLINED_STATUSES.has(status) || (status >= 300 && status < 400);
 }
 
-/** Days a proof stands while its site answers our crawler with a challenge, counted from the last pass that verified the row. */
+/** Days a proof, or the owner's word, stands while a site keeps our crawler out, counted from the row's last verification. */
 export const PROOF_STANDS_DAYS = 365;
+
+/** Whether a row's last verification is on record and within PROOF_STANDS_DAYS. */
+function verifiedInTime(days: number | null | undefined): boolean {
+  return (
+    typeof days === 'number' &&
+    Number.isFinite(days) &&
+    days >= 0 &&
+    days <= PROOF_STANDS_DAYS
+  );
+}
 
 /** Statuses a bot challenge or a security block is sent with: a page that is gone says so with another. */
 const CHALLENGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 429, 503]);
@@ -281,12 +298,20 @@ export function standsOnEarlierProof(
   if (site === null || !row.evidenceUrl || siteAt(row.evidenceUrl) !== site) {
     return false;
   }
-  const days = row.verifiedDaysAgo;
+  return verifiedInTime(row.verifiedDaysAgo);
+}
+
+/** Whether a listed row stands on the owner's word through a robots ban of the site's own: an address they pinned by hand, verified within PROOF_STANDS_DAYS. */
+function standsOnOwnersWord(input: RevalidateInput): boolean {
+  const { outcome } = input;
   return (
-    typeof days === 'number' &&
-    Number.isFinite(days) &&
-    days >= 0 &&
-    days <= PROOF_STANDS_DAYS
+    !outcome.ok &&
+    outcome.reason === 'blocked_by_robots' &&
+    outcome.ownBan === true &&
+    input.evidence === 'manual' &&
+    input.pinned === true &&
+    input.status === 'verified' &&
+    verifiedInTime(input.verifiedDaysAgo)
   );
 }
 
@@ -490,7 +515,24 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
       }
     }
 
-    // ONE failure path, with the two exceptions above. Whether the host refused
+    // Nothing was read, so the date the owner's word stands on does not move.
+    if (standsOnOwnersWord(input)) {
+      return {
+        ...base,
+        url: input.storedUrl,
+        status: 'verified',
+        evidence: input.evidence,
+        confidence: evidenceConfidence(input.evidence).toFixed(3),
+        failureCount: 0,
+        verified: false,
+        live: false,
+        hostAnswered: true,
+        keptOnOwnersWord: true,
+        note: `not read: robots.txt keeps our reader out; kept on the owner's word, verified ${Math.floor(input.verifiedDaysAgo ?? 0)} days ago`,
+      };
+    }
+
+    // ONE failure path, with the three exceptions above. Whether the host refused
     // us or never answered at all, the stored URL was not read, so the row
     // moves toward being written off.
     const failureCount = input.failureCount + 1;

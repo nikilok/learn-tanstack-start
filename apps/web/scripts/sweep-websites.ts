@@ -205,6 +205,7 @@ console.log(`  kept_on_proof_page  : ${summary.keptOnProofPage}`);
 console.log(`  challenged          : ${summary.challenged}`);
 console.log(`  kept_earlier_proof  : ${summary.keptOnEarlierProof}`);
 console.log(`  relisted            : ${summary.relisted}`);
+console.log(`  kept_owners_word    : ${summary.keptOnOwnersWord}`);
 console.log(`  one_failure_left    : ${summary.leftAfterOneFailure}`);
 console.log(`  second_read_live    : ${summary.secondReadLive}`);
 console.log(`  second_read_failed  : ${summary.secondReadFailed}`);

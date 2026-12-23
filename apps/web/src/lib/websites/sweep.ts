@@ -97,6 +97,8 @@ export type FetchedPage =
       status?: number;
       /** The reply was a bot challenge or a security service's block, not the page. */
       challenged?: boolean;
+      /** The robots.txt that closed the page is the site's own, not that of a site it forwards to. */
+      ownBan?: boolean;
     };
 
 export type SweepDeps = {
@@ -186,6 +188,8 @@ export type SweepSummary = {
   /** Of those, listed rows left as they were on a proof that still stands, and rows an operator's pass put back. */
   keptOnEarlierProof: number;
   relisted: number;
+  /** Rows the owner pinned and that were verified, left listed while robots.txt keeps our reader out. */
+  keptOnOwnersWord: number;
   /** Rows a first failed read left as they were, for the next pass to read first. */
   leftAfterOneFailure: number;
   /** Rows an earlier pass left that way, read again: those that answered, those that failed again and came off, and those whose host gave no answer before any homepage had answered in the pass, left waiting and unwritten. */
@@ -613,6 +617,7 @@ export async function sweepWebsites(
     challenged: 0,
     keptOnEarlierProof: 0,
     relisted: 0,
+    keptOnOwnersWord: 0,
     leftAfterOneFailure: 0,
     secondReadLive: 0,
     secondReadFailed: 0,
@@ -758,6 +763,7 @@ export async function sweepWebsites(
               reason: fetched.reason,
               status: fetched.status,
               challenged: fetched.challenged,
+              ownBan: fetched.ownBan,
             },
         crnFoundAt,
         postcodeFoundAt,
@@ -780,6 +786,7 @@ export async function sweepWebsites(
       if (!fetched.ok && fetched.challenged) summary.challenged++;
       if (result.earlierProof === 'kept') summary.keptOnEarlierProof++;
       if (result.earlierProof === 'relisted') summary.relisted++;
+      if (result.keptOnOwnersWord) summary.keptOnOwnersWord++;
       if (!fetched.ok) {
         const kind = failureKind(fetched);
         summary.failedBy[kind] = (summary.failedBy[kind] ?? 0) + 1;

@@ -32,6 +32,7 @@ function toFetchedPage(result: SiteFetch, requested: string): FetchedPage {
     attemptedUrl: result.attemptedUrl ?? requested,
     status: result.status,
     challenged: result.challenged === true,
+    ownBan: result.ownBan,
   };
 }
 

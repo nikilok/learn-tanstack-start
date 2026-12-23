@@ -188,6 +188,7 @@ jobs:
             echo "| 🛡️ Challenged | $(extract challenged) |"
             echo "| 🗓️ Kept on earlier proof | $(extract kept_earlier_proof) |"
             echo "| ↩️ Relisted | $(extract relisted) |"
+            echo "| 🔏 Kept on the owner's word | $(extract kept_owners_word) |"
             echo "| ⏳ Left after one failed read | $(extract one_failure_left) |"
             echo "| 🔁 Second read live | $(extract second_read_live) |"
             echo "| 🔁 Second read failed | $(extract second_read_failed) |"

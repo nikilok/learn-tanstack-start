@@ -2311,6 +2311,70 @@ describe('an owner’s pinned site whose homepage declines our crawler', () => {
   });
 });
 
+describe('an owner’s pinned site whose robots.txt keeps our reader out', () => {
+  const owners = (over: Partial<SweepRow> = {}): SweepRow =>
+    row({
+      evidence: 'manual',
+      confidence: '1.000',
+      everChecked: true,
+      pinned: true,
+      verifiedDaysAgo: 35,
+      ...over,
+    });
+  const closed =
+    (ownBan?: boolean) =>
+    async (url: string): Promise<FetchedPage> => ({
+      ok: false,
+      reason: 'blocked_by_robots',
+      attemptedUrl: url,
+      ownBan,
+    });
+
+  test('stays listed and is counted, and nothing more is asked of the site', async () => {
+    const h = harness({
+      rows: [
+        owners(),
+        owners({ companyNumber: '09999991', failureCount: 1 }),
+        owners({ companyNumber: '09999992', pinned: false }),
+        owners({ companyNumber: '09999993', verifiedDaysAgo: null }),
+      ],
+      fetchSite: closed(true),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.fetchedPaths).toEqual([]);
+    expect(summary).toMatchObject({
+      robotsBlocked: 4,
+      keptOnOwnersWord: 2,
+      leftAfterOneFailure: 2,
+      secondReadFailed: 0,
+      live: 0,
+      dead: 0,
+    });
+    const kept = h.applied.filter(
+      (a) => (a.result as RevalidateResult).keptOnOwnersWord,
+    );
+    expect(kept).toHaveLength(2);
+    for (const { result } of kept) {
+      expect(result).toMatchObject({
+        status: 'verified',
+        failureCount: 0,
+        checkedAt: true,
+        verified: false,
+      });
+    }
+  });
+
+  test('a ban met where the site forwards to takes it off at the second read', async () => {
+    const h = harness({
+      rows: [owners({ failureCount: 1 })],
+      fetchSite: closed(),
+    });
+    const summary = await sweepWebsites(config(), h.deps);
+    expect(h.applied[0].result).toMatchObject({ status: 'unreachable' });
+    expect(summary).toMatchObject({ keptOnOwnersWord: 0, secondReadFailed: 1 });
+  });
+});
+
 describe('a site that answers our crawler with a challenge', () => {
   // December 2026: 574 proved rows of mapped companies were written off while their hosts answered our crawler with a refusal.
   const home = 'https://www.example.co.uk';

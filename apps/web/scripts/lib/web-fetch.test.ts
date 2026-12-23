@@ -605,6 +605,7 @@ describe('a paused address', () => {
     expect(await fetchPage('https://one.example/private')).toEqual({
       ok: false,
       reason: 'blocked_by_robots',
+      ownBan: true,
     });
     expect(events.slice(1)).toEqual([
       `turn ${ONE}`,
@@ -644,6 +645,57 @@ describe('a page opened some other way', () => {
     expect(closed.filter((event) => event.startsWith('turn'))).toHaveLength(1);
     expect(await awaitTurn('https://inside.example/')).toBe('private_address');
     expect(await awaitTurn('not a url')).toBe('dns_or_refused');
+  });
+});
+
+describe('a page robots.txt closes', () => {
+  const ban = () => page('User-agent: *\nDisallow: /', 200, 'text/plain');
+  const closed = { ok: false as const, reason: 'blocked_by_robots' as const };
+
+  test('is marked the site’s own ban when the site itself closes it', async () => {
+    network(
+      {
+        'https://one.example/robots.txt': moved(
+          'https://www.one.example/robots.txt',
+        ),
+        'https://one.example/': page('<p>Hello</p>'),
+        'https://www.one.example/robots.txt': ban,
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://www.one.example/')).toEqual({
+      ...closed,
+      ownBan: true,
+    });
+    // Its robots.txt answered by the other form of its own host is still its own.
+    expect(await fetchSite('https://one.example/')).toMatchObject({
+      ...closed,
+      ownBan: true,
+    });
+  });
+
+  test('is not when a site it forwards to closes it', async () => {
+    network(
+      {
+        'https://three.example/': moved('https://two.example/'),
+        'https://two.example/robots.txt': ban,
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://three.example/')).toEqual(closed);
+  });
+
+  test('nor when its robots.txt is another site’s', async () => {
+    network(
+      {
+        'https://three.example/robots.txt': moved(
+          'https://two.example/robots.txt',
+        ),
+        'https://two.example/robots.txt': ban,
+      },
+      { gated: false },
+    );
+    expect(await fetchPage('https://three.example/')).toEqual(closed);
   });
 });
 

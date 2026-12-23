@@ -80,6 +80,8 @@ export type PageFetch =
       status?: number;
       /** The reply was a bot challenge or a security service's block, not the page. */
       challenged?: true;
+      /** The robots.txt that closed the page is the site's own, not that of a site it forwards to. */
+      ownBan?: true;
     };
 
 /** What the fetcher resolves, dials and requests with, and the gate its requests wait at. */
@@ -222,16 +224,19 @@ async function send(
   }
 }
 
-const robotsCache = new Map<string, RobotsRules>();
+/** An origin's rules, and whether its own site served them rather than one its robots.txt forwards to. */
+type OriginRobots = RobotsRules & { own: boolean };
+
+const robotsCache = new Map<string, OriginRobots>();
 
 /** Fetch and cache one origin's robots.txt. A missing or unreadable file means
  *  no restrictions, which is what the standard says to assume. Null, and
  *  nothing cached, when a paused address kept it from being asked for. */
-async function robotsFor(origin: string): Promise<RobotsRules | null> {
+async function robotsFor(origin: string): Promise<OriginRobots | null> {
   const cached = robotsCache.get(origin);
   if (cached) return cached;
 
-  let rules: RobotsRules = { disallow: [], allow: [] };
+  let rules: OriginRobots = { disallow: [], allow: [], own: false };
   try {
     const target = new URL('/robots.txt', origin);
     // Same two protections fetchPage is built around, and for the same reasons:
@@ -280,7 +285,10 @@ async function robotsFor(origin: string): Promise<RobotsRules | null> {
     // valid robots.txt as text/html had its rules discarded; what matters is
     // whether the body parses as robots directives rather than as a web page.
     if (body !== null && !/^\s*<(?:!doctype|html)/i.test(body)) {
-      rules = parseRobots(body, ROBOTS_AGENT);
+      rules = {
+        ...parseRobots(body, ROBOTS_AGENT),
+        own: siteAt(current.href) === siteAt(origin),
+      };
     }
   } catch {
     // Unreachable robots.txt is not a reason to refuse the site.
@@ -430,7 +438,13 @@ export async function fetchPage(url: string): Promise<PageFetch> {
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const checked = await guard(current);
-    if (typeof checked === 'string') return { ok: false, reason: checked };
+    if (typeof checked === 'string') {
+      const ownBan =
+        checked === 'blocked_by_robots' &&
+        siteAt(current.href) === siteAt(url) &&
+        robotsCache.get(current.origin)?.own === true;
+      return { ok: false, reason: checked, ...(ownBan && { ownBan }) };
+    }
 
     try {
       const res = await send(

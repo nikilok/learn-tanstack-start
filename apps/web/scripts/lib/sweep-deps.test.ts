@@ -119,6 +119,30 @@ describe('makeSweepDeps', () => {
     });
   });
 
+  test('whose robots ban it was reaches the sweep', async () => {
+    const closed = (ownBan?: true) =>
+      makeSweepDeps(sql, () => {}, undefined, {
+        visit: () => ({
+          render: async (url) => ({
+            ok: false as const,
+            reason: 'blocked_by_robots' as const,
+            ...(ownBan && { ownBan }),
+            attempts: 1,
+            attemptedUrl: url,
+          }),
+          close: async () => {},
+        }),
+      });
+    const url = 'https://www.example.co.uk/';
+    expect(await closed(true).renderPage?.(url)).toMatchObject({
+      reason: 'blocked_by_robots',
+      ownBan: true,
+    });
+    expect(await closed().renderPage?.(url)).not.toMatchObject({
+      ownBan: true,
+    });
+  });
+
   test('the postcode check matches the registered office', () => {
     expect(
       deps.hasPostcode('<p>Unit 4, Winchester SO22 5AZ</p>', 'SO22 5AZ'),

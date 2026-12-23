@@ -1271,6 +1271,141 @@ describe('a site that answers our crawler with a challenge', () => {
   });
 });
 
+describe('an owner’s pinned site whose robots.txt keeps our reader out', () => {
+  const home = 'https://www.example.co.uk';
+  const ban = {
+    ok: false as const,
+    reason: 'blocked_by_robots' as const,
+    ownBan: true,
+  };
+  const owners = (over: Partial<RevalidateInput> = {}): RevalidateInput =>
+    input({
+      evidence: 'manual',
+      status: 'verified',
+      pinned: true,
+      proofPage: null,
+      verifiedDaysAgo: 35,
+      outcome: ban,
+      ...over,
+    });
+  /** Two failed reads in a row: what each left. */
+  const readTwice = (over: Partial<RevalidateInput>) => {
+    const first = revalidate(owners(over));
+    const second = revalidate(
+      owners({
+        ...over,
+        status: first.status,
+        failureCount: first.failureCount,
+      }),
+    );
+    return { first, second };
+  };
+
+  test('stays listed, pass after pass', () => {
+    const { first, second } = readTwice({});
+    for (const r of [first, second]) {
+      expect(r).toMatchObject({
+        url: home,
+        status: 'verified',
+        evidence: 'manual',
+        confidence: '1.000',
+        failureCount: 0,
+        checkedAt: true,
+        verified: false,
+        live: false,
+        hostAnswered: true,
+        keptOnOwnersWord: true,
+      });
+    }
+  });
+
+  test('written back, it is the row as stored, and the owner’s date does not move', () => {
+    const stored = {
+      url: home,
+      evidence: 'manual' as const,
+      evidenceUrl: null,
+      confidence: '1.000',
+    };
+    expect(mergeRevalidation(stored, revalidate(owners()))).toEqual({
+      ...stored,
+      status: 'verified',
+      failureCount: 0,
+      stampCheckedAt: true,
+      bumpVerifiedAt: false,
+      clearVerifiedAt: false,
+    });
+  });
+
+  test('a failure counted against it is cleared: its site answered', () => {
+    expect(revalidate(owners({ failureCount: 1 }))).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+      keptOnOwnersWord: true,
+    });
+  });
+
+  test.each<[string, Partial<RevalidateInput>]>([
+    ['an address the owner did not pin', { pinned: false }],
+    ['one not said to be pinned', { pinned: undefined }],
+    ['the company’s own number on the site', { evidence: 'crn_on_page' }],
+    ['a reviewed site', { evidence: 'reviewed' }],
+    ['a registry site', { evidence: 'registry_confirmed' }],
+    ['a site never verified', { verifiedDaysAgo: null }],
+    ['a verification of no known age', { verifiedDaysAgo: Number.NaN }],
+    ['one dated ahead of now', { verifiedDaysAgo: -1 }],
+    ['one older than the limit', { verifiedDaysAgo: PROOF_STANDS_DAYS + 0.01 }],
+    [
+      'a ban that is not the site’s own',
+      { outcome: { ok: false, reason: 'blocked_by_robots' } },
+    ],
+  ])('does not keep %s: off at the second read', (_label, over) => {
+    const { first, second } = readTwice(over);
+    expect(first).toMatchObject({ failureCount: 1, checkedAt: false });
+    expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+    expect(first.keptOnOwnersWord).toBeUndefined();
+    expect(second.keptOnOwnersWord).toBeUndefined();
+  });
+
+  test.each([
+    'http_error',
+    'tls',
+    'dns_or_refused',
+    'timeout',
+    'private_address',
+    'not_html',
+    'too_large',
+    'address_paused',
+  ] as const)('nor through a read that failed with %s', (reason) => {
+    const { second } = readTwice({
+      outcome: { ok: false, reason, ownBan: true },
+    });
+    expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+  });
+
+  test('the owner’s check stands to the last day of the limit', () => {
+    expect(
+      revalidate(owners({ verifiedDaysAgo: PROOF_STANDS_DAYS })),
+    ).toMatchObject({ status: 'verified', keptOnOwnersWord: true });
+  });
+
+  test('a row an earlier pass took off stays off, an operator’s pass included', () => {
+    for (const relistChallenged of [false, true]) {
+      expect(
+        revalidate(
+          owners({ status: 'unreachable', failureCount: 2, relistChallenged }),
+        ),
+      ).toMatchObject({ status: 'dead', failureCount: 3 });
+    }
+  });
+
+  test.each(['candidate', 'pending', 'none'] as const)(
+    'a %s row is not listed by it',
+    (status) => {
+      expect(revalidate(owners({ status })).status).not.toBe('verified');
+    },
+  );
+});
+
 describe('an operator’s pass that puts challenged rows back', () => {
   const challenge = {
     ok: false as const,

@@ -2487,6 +2487,73 @@ describe('a site that answers our crawler with a challenge', () => {
     ]);
   });
 
+  // A site no pass has checked still comes off at its second challenged read, as two reviewed sites did in December 2026.
+  test.each([
+    ['reviewed', '0.800'],
+    ['assessed', '0.750'],
+  ] as const)(
+    '%s: a site a pass has checked stays listed with no proof page; one never checked is a failed read',
+    async (evidence, confidence) => {
+      const chosen = (over: Partial<SweepRow> = {}): SweepRow =>
+        row({
+          url: home,
+          evidence,
+          confidence,
+          everChecked: true,
+          evidenceUrl: null,
+          verifiedDaysAgo: 7,
+          ...over,
+        });
+      const h = harness({
+        rows: [
+          chosen(),
+          chosen({ companyNumber: '09999991', everChecked: false }),
+          chosen({ companyNumber: '09999992', verifiedDaysAgo: null }),
+        ],
+        fetchSite: async (url) => challenge(url),
+      });
+      const summary = await sweepWebsites(config(), h.deps);
+      expect(h.fetchedPaths).toEqual([]);
+      expect(summary).toMatchObject({
+        challenged: 3,
+        keptOnEarlierProof: 1,
+        leftAfterOneFailure: 2,
+        updated: 3,
+      });
+      expect(
+        h.applied.map((a) => {
+          const r = a.result as RevalidateResult;
+          return [r.status, r.earlierProof ?? '-', r.failureCount, r.checkedAt];
+        }),
+      ).toEqual([
+        ['verified', 'kept', 0, true],
+        ['verified', '-', 1, false],
+        ['verified', '-', 1, false],
+      ]);
+
+      // The second challenged read takes off the one no pass has checked, and keeps the one a pass has.
+      const second = harness({
+        rows: [
+          chosen({
+            companyNumber: '09999991',
+            everChecked: false,
+            failureCount: 1,
+          }),
+          chosen(),
+        ],
+        fetchSite: async (url) => challenge(url),
+      });
+      const after = await sweepWebsites(config(), second.deps);
+      expect(after).toMatchObject({
+        keptOnEarlierProof: 1,
+        secondReadFailed: 1,
+      });
+      expect(
+        second.applied.map((a) => (a.result as RevalidateResult).status),
+      ).toEqual(['verified', 'unreachable']);
+    },
+  );
+
   test('a row written off stays off on a scheduled pass, and an operator’s pass puts it back', async () => {
     const writtenOff = proved({
       status: 'dead',

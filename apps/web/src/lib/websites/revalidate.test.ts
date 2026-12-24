@@ -1145,7 +1145,7 @@ describe('a site that answers our crawler with a challenge', () => {
     },
   );
 
-  // A row moved to another address loses its proof page; a site chosen with no proof never had one.
+  // A row moved to another address loses its proof page; a site chosen with no proof never had one, and stands only once a pass has checked it.
   test.each([
     null,
     undefined,
@@ -1269,6 +1269,195 @@ describe('a site that answers our crawler with a challenge', () => {
     expect(r).toMatchObject({ status: 'verified', live: true, verified: true });
     expect(r.earlierProof).toBeUndefined();
   });
+});
+
+describe('a site chosen with no proof that answers our crawler with a challenge', () => {
+  // December 2026: none of the 6,519 listed reviewed and assessed rows held a proof page, so none could stand on a challenge.
+  const home = 'https://www.example.co.uk';
+  const challenge = {
+    ok: false as const,
+    reason: 'http_error' as const,
+    status: 403,
+    challenged: true,
+  };
+  const chosen = (over: Partial<RevalidateInput> = {}): RevalidateInput =>
+    input({
+      evidence: 'reviewed',
+      status: 'verified',
+      outcome: challenge,
+      verifiedDaysAgo: 7,
+      proofPage: null,
+      everChecked: true,
+      ...over,
+    });
+  /** Two failed reads in a row: what each left. */
+  const readTwice = (over: Partial<RevalidateInput>) => {
+    const first = revalidate(chosen(over));
+    const second = revalidate(
+      chosen({
+        ...over,
+        status: first.status,
+        failureCount: first.failureCount,
+      }),
+    );
+    return { first, second };
+  };
+
+  test.each([
+    ['reviewed', '0.800'],
+    ['assessed', '0.750'],
+  ] as const)(
+    '%s: a site a pass has checked stays listed, pass after pass',
+    (evidence, confidence) => {
+      const { first, second } = readTwice({ evidence });
+      for (const r of [first, second]) {
+        expect(r).toMatchObject({
+          url: home,
+          status: 'verified',
+          evidence,
+          confidence,
+          failureCount: 0,
+          checkedAt: true,
+          verified: false,
+          live: false,
+          hostAnswered: true,
+          earlierProof: 'kept',
+        });
+        expect(r.evidenceUrl).toBeNull();
+        expect(r.note).toContain('kept on the check made 7 days ago');
+      }
+    },
+  );
+
+  test('written back, it is the row as stored, and no date moves', () => {
+    const stored = {
+      url: home,
+      evidence: 'reviewed' as const,
+      evidenceUrl: null,
+      confidence: '0.800',
+    };
+    expect(mergeRevalidation(stored, revalidate(chosen()))).toEqual({
+      ...stored,
+      status: 'verified',
+      failureCount: 0,
+      stampCheckedAt: true,
+      bumpVerifiedAt: false,
+      clearVerifiedAt: false,
+    });
+  });
+
+  test('a failure counted against it is cleared: its site answered', () => {
+    expect(revalidate(chosen({ failureCount: 1 }))).toMatchObject({
+      status: 'verified',
+      failureCount: 0,
+      earlierProof: 'kept',
+    });
+  });
+
+  test.each<[string, Partial<RevalidateInput>]>([
+    ['one no pass has checked where it is', { everChecked: false }],
+    ['one not said to be checked', { everChecked: undefined }],
+    [
+      'one holding a proof page on another site',
+      { proofPage: 'https://elsewhere.example/terms' },
+    ],
+    ['one no pass has verified', { verifiedDaysAgo: null }],
+    ['a verification of no known age', { verifiedDaysAgo: Number.NaN }],
+    ['one dated ahead of now', { verifiedDaysAgo: -1 }],
+    ['one older than the limit', { verifiedDaysAgo: PROOF_STANDS_DAYS + 0.01 }],
+    [
+      'a refusal that names no challenge',
+      { outcome: { ...challenge, challenged: false } },
+    ],
+    [
+      'a page that is gone, whatever its text says',
+      { outcome: { ...challenge, status: 404 } },
+    ],
+    ['a read that timed out', { outcome: { ok: false, reason: 'timeout' } }],
+    [
+      'a robots ban',
+      { outcome: { ok: false, reason: 'blocked_by_robots', ownBan: true } },
+    ],
+  ])('does not keep %s: off at the second read', (_label, over) => {
+    const { first, second } = readTwice(over);
+    expect(first).toMatchObject({
+      status: 'verified',
+      failureCount: 1,
+      checkedAt: false,
+    });
+    expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+    expect(first.earlierProof).toBeUndefined();
+    expect(second.earlierProof).toBeUndefined();
+  });
+
+  test('the check stands to the last day of the limit', () => {
+    expect(
+      revalidate(chosen({ verifiedDaysAgo: PROOF_STANDS_DAYS })),
+    ).toMatchObject({ status: 'verified', earlierProof: 'kept' });
+  });
+
+  test.each([
+    'manual',
+    'crn_on_page',
+    'registry_confirmed',
+    'registry',
+    'name_and_place',
+    'postcode_on_page',
+  ] as const)(
+    '%s: a row gains nothing by a check, it stands on a proof page or not at all',
+    (evidence) => {
+      const { first, second } = readTwice({ evidence });
+      expect(first).toMatchObject({ failureCount: 1, checkedAt: false });
+      expect(second).toMatchObject({ status: 'unreachable', failureCount: 2 });
+    },
+  );
+
+  test('a row an earlier pass took off stays off, an operator’s pass included: the read that took it off stamped it too', () => {
+    for (const relistChallenged of [false, true]) {
+      for (const evidence of ['reviewed', 'assessed'] as const) {
+        const unreachable = revalidate(
+          chosen({
+            evidence,
+            status: 'unreachable',
+            failureCount: 2,
+            relistChallenged,
+          }),
+        );
+        expect(unreachable).toMatchObject({ status: 'dead', failureCount: 3 });
+        expect(unreachable.earlierProof).toBeUndefined();
+        const dead = revalidate(
+          chosen({
+            evidence,
+            status: 'dead',
+            failureCount: 4,
+            relistChallenged,
+          }),
+        );
+        expect(dead).toMatchObject({ status: 'dead', failureCount: 5 });
+        expect(dead.earlierProof).toBeUndefined();
+      }
+    }
+  });
+
+  test('one that holds a proof page on its site is put back by an operator’s pass, as before', () => {
+    const r = revalidate(
+      chosen({
+        status: 'dead',
+        failureCount: 4,
+        proofPage: `${home}/about`,
+        relistChallenged: true,
+      }),
+    );
+    expect(r).toMatchObject({ status: 'verified', earlierProof: 'relisted' });
+    expect(r.note).toContain('put back on the check made 7 days ago');
+  });
+
+  test.each(['candidate', 'pending', 'none'] as const)(
+    'a %s row is not listed by it',
+    (status) => {
+      expect(revalidate(chosen({ status })).status).not.toBe('verified');
+    },
+  );
 });
 
 describe('an owner’s pinned site whose robots.txt keeps our reader out', () => {
@@ -1617,5 +1806,60 @@ describe('standsOnEarlierProof', () => {
     expect(at(PROOF_STANDS_DAYS)).toBe(true);
     expect(at(PROOF_STANDS_DAYS + 1)).toBe(false);
     expect(at(null)).toBe(false);
+  });
+
+  test.each(['reviewed', 'assessed'] as const)(
+    '%s: a site with no proof page stands on a pass’s check at the address it lists',
+    (evidence) => {
+      const chosen = { ...row, evidence, evidenceUrl: null, everChecked: true };
+      expect(standsOnEarlierProof(chosen, challenge)).toBe(true);
+      for (const everChecked of [false, undefined]) {
+        expect(
+          standsOnEarlierProof({ ...chosen, everChecked }, challenge),
+        ).toBe(false);
+      }
+      for (const verifiedDaysAgo of [null, PROOF_STANDS_DAYS + 1]) {
+        expect(
+          standsOnEarlierProof({ ...chosen, verifiedDaysAgo }, challenge),
+        ).toBe(false);
+      }
+      expect(
+        standsOnEarlierProof({ ...chosen, url: 'not a url' }, challenge),
+      ).toBe(false);
+      expect(
+        standsOnEarlierProof(chosen, { reason: 'http_error', status: 403 }),
+      ).toBe(false);
+    },
+  );
+
+  test('a proof page it does hold must be on the site it lists, checked or not', () => {
+    const chosen = { ...row, evidence: 'reviewed' as const, everChecked: true };
+    expect(standsOnEarlierProof(chosen, challenge)).toBe(true);
+    expect(
+      standsOnEarlierProof({ ...chosen, everChecked: false }, challenge),
+    ).toBe(true);
+    expect(
+      standsOnEarlierProof(
+        { ...chosen, evidenceUrl: 'https://elsewhere.example/terms' },
+        challenge,
+      ),
+    ).toBe(false);
+  });
+
+  test.each([
+    'manual',
+    'crn_on_page',
+    'registry_confirmed',
+    'registry',
+    'name_and_place',
+    'postcode_on_page',
+    'llm_adjudicated',
+  ] as const)('a check is no proof at the %s tier', (evidence) => {
+    expect(
+      standsOnEarlierProof(
+        { ...row, evidence, evidenceUrl: null, everChecked: true },
+        challenge,
+      ),
+    ).toBe(false);
   });
 });

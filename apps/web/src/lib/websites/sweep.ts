@@ -68,7 +68,8 @@ export type SweepRow = {
    *  is absent. Null when we hold no address for the company. */
   postcode: string | null;
   /** Whether this row has been through a sweep before. Disclosure probing runs
-   *  on the first pass only — see findDisclosure. */
+   *  on the first pass only — see findDisclosure. A site chosen with no proof
+   *  stands on it through a challenge (standsOnEarlierProof). */
   everChecked: boolean;
   /** Stored proof page and confidence, carried so the writer can reconcile
    *  against them and lock on them rather than reasoning in SQL. */
@@ -781,6 +782,7 @@ export async function sweepWebsites(
         proofPage: row.evidenceUrl,
         proofPageAnswered,
         verifiedDaysAgo: row.verifiedDaysAgo,
+        everChecked: row.everChecked,
         relistChallenged: config.relistChallenged,
       });
       if (!fetched.ok && fetched.challenged) summary.challenged++;

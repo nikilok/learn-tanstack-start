@@ -112,6 +112,8 @@ export type RevalidateInput = {
   proofPageAnswered?: boolean;
   /** Days since a pass last read the site and found the row verified; null when none has, or a later read left it unverified. */
   verifiedDaysAgo?: number | null;
+  /** A pass has checked the row at the address it holds, and none has taken it off since. */
+  everChecked?: boolean;
   /** An operator's pass: a row an earlier pass took off is put back when its site answers with a challenge and its proof still stands. */
   relistChallenged?: boolean;
 };
@@ -271,6 +273,8 @@ export type ProvedSite = {
   evidence: WebsiteEvidence;
   /** The page the row's proof was read on; null when none is recorded. */
   evidenceUrl: string | null;
+  /** A pass has checked the row at the address it holds, and none has taken it off since. */
+  everChecked?: boolean;
   /** Days since a pass last read the site and found the row verified; null when none has. */
   verifiedDaysAgo?: number | null;
 };
@@ -279,8 +283,11 @@ export type ProvedSite = {
  * Whether a row may stand on its earlier proof through a pass that read
  * nothing: its site answered with a challenge and a pass verified it within
  * PROOF_STANDS_DAYS. Never a bare `registry` row: nothing was read on its site.
- * Nor a row with no proof page on the site it lists: a row moved to another
- * address loses its proof page, so the proof was read somewhere else.
+ * Nor a row whose proof page is not on the site it lists: a row moved to
+ * another address loses its proof page, so the proof was read somewhere else.
+ * A site chosen with no proof holds no such page: it stands once a pass has
+ * checked it at the address it holds. A move clears that check too, but for
+ * an owner's move that keeps the row live.
  */
 export function standsOnEarlierProof(
   row: ProvedSite,
@@ -295,10 +302,11 @@ export function standsOnEarlierProof(
   if (row.evidence === 'registry') return false;
   if (statusForEvidence(row.evidence) !== 'verified') return false;
   const site = siteAt(row.url);
-  if (site === null || !row.evidenceUrl || siteAt(row.evidenceUrl) !== site) {
-    return false;
-  }
-  return verifiedInTime(row.verifiedDaysAgo);
+  if (site === null) return false;
+  const readThere = row.evidenceUrl
+    ? siteAt(row.evidenceUrl) === site
+    : CHOSEN_EVIDENCE.has(row.evidence) && row.everChecked === true;
+  return readThere && verifiedInTime(row.verifiedDaysAgo);
 }
 
 /** Whether a listed row stands on the owner's word through a robots ban of the site's own: an address they pinned by hand, verified within PROOF_STANDS_DAYS. */
@@ -485,6 +493,8 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
           url: input.storedUrl,
           evidence: input.evidence,
           evidenceUrl: input.proofPage ?? null,
+          // The failed read that took a row off stamped it too: no check of its site.
+          everChecked: input.everChecked === true && !takenOff,
           verifiedDaysAgo: input.verifiedDaysAgo,
         },
         { reason, status, challenged },
@@ -498,6 +508,10 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
         input.evidence !== 'name_and_place';
       if (listed || putBack) {
         const days = Math.floor(input.verifiedDaysAgo ?? 0);
+        // A site chosen with no proof has none to name: a pass checked it.
+        const stoodOn = CHOSEN_EVIDENCE.has(input.evidence)
+          ? 'check made'
+          : 'proof read';
         return {
           ...base,
           url: input.storedUrl,
@@ -510,7 +524,7 @@ export function revalidate(input: RevalidateInput): RevalidateResult {
           live: false,
           hostAnswered: true,
           earlierProof: listed ? 'kept' : 'relisted',
-          note: `not read: the site answered with a challenge (${reason}${status ? ` ${status}` : ''}); ${listed ? 'kept' : 'put back'} on the proof read ${days} days ago`,
+          note: `not read: the site answered with a challenge (${reason}${status ? ` ${status}` : ''}); ${listed ? 'kept' : 'put back'} on the ${stoodOn} ${days} days ago`,
         };
       }
     }

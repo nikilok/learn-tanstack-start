@@ -112,6 +112,35 @@ describe('makeSelectRows: how long ago a pass verified the row', () => {
   });
 });
 
+describe('makeSelectRows: whether a pass has checked the row where it is', () => {
+  test('reads the check, which a site chosen with no proof stands on', async () => {
+    const { sql, calls } = makeFakeSql([
+      {
+        company_number: '09990117',
+        url: 'https://a.example',
+        ever_checked: true,
+      },
+      {
+        company_number: '09990118',
+        url: 'https://b.example',
+        ever_checked: false,
+      },
+      { company_number: '09990119', url: 'https://c.example' },
+      {
+        company_number: '09990120',
+        url: 'https://d.example',
+        ever_checked: 't',
+      },
+    ]);
+    const rows = await makeSelectRows(sql)(10);
+    // The stamp a move clears, and never a row a failed read took off: that read stamped it too.
+    expect(calls[0].text.replace(/\s+/g, ' ')).toContain(
+      "(w.checked_at IS NOT NULL AND w.status NOT IN ('pending', 'unreachable', 'dead')) AS ever_checked,",
+    );
+    expect(rows.map((r) => r.everChecked)).toEqual([true, false, false, false]);
+  });
+});
+
 describe('makeSelectRows: one status', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
 

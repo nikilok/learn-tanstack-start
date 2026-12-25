@@ -1035,11 +1035,14 @@ describe('state machine invariants — a site that answers with a challenge', ()
     'manual',
   ];
 
+  /** The tiers whose site was chosen with no proof, spelled out apart from the code. */
+  const CHOSEN: WebsiteEvidence[] = ['assessed', 'reviewed'];
+
   /** Statuses a challenge is sent with, spelled out apart from the code. */
   const CHALLENGE_STATUSES = [401, 403, 429, 503];
   const OWN_PROOF = `${STORED_URL}/terms`;
 
-  /** Every stored state met by a reply that is not the page: a challenge or not, each age of proof, each kind of proof page, on a scheduled pass and on an operator's. */
+  /** Every stored state met by a reply that is not the page: a challenge or not, each age of proof, each kind of proof page, checked where it is or not, on a scheduled pass and on an operator's. */
   function* unreadCases(): Generator<Unread> {
     const ages = [null, -1, 0, 60, PROOF_STANDS_DAYS, PROOF_STANDS_DAYS + 1];
     const replies: Unread['input']['outcome'][] = [
@@ -1063,20 +1066,23 @@ describe('state machine invariants — a site that answers with a challenge', ()
             for (const verifiedDaysAgo of ages) {
               for (const relistChallenged of [false, true]) {
                 for (const proofPage of proofPages) {
-                  yield {
-                    label: `${status}/${evidence}/f${failureCount} + ${outcome.reason}/${outcome.status ?? '-'}/challenged:${outcome.challenged ?? '-'} + proof:${verifiedDaysAgo ?? '-'} at ${proofPage ?? '-'} + relist:${relistChallenged}`,
-                    input: {
-                      storedUrl: STORED_URL,
-                      evidence,
-                      status,
-                      failureCount,
-                      attemptedUrl: STORED_URL,
-                      outcome,
-                      verifiedDaysAgo,
-                      relistChallenged,
-                      proofPage,
-                    },
-                  };
+                  for (const everChecked of [false, true]) {
+                    yield {
+                      label: `${status}/${evidence}/f${failureCount} + ${outcome.reason}/${outcome.status ?? '-'}/challenged:${outcome.challenged ?? '-'} + proof:${verifiedDaysAgo ?? '-'} at ${proofPage ?? '-'} + checked:${everChecked} + relist:${relistChallenged}`,
+                      input: {
+                        storedUrl: STORED_URL,
+                        evidence,
+                        status,
+                        failureCount,
+                        attemptedUrl: STORED_URL,
+                        outcome,
+                        verifiedDaysAgo,
+                        relistChallenged,
+                        proofPage,
+                        everChecked,
+                      },
+                    };
+                  }
                 }
               }
             }
@@ -1088,15 +1094,24 @@ describe('state machine invariants — a site that answers with a challenge', ()
 
   const UNREAD = [...unreadCases()];
 
-  /** The rule, written out apart from the code under test: a challenge, a tier that stands, a proof read on the listed site within the limit, and a row listed or asked back. */
-  const mayStand = ({ input }: Unread): boolean => {
+  /** A site chosen with no proof that holds no proof page, checked at the address it holds by a pass, none having taken it off since. */
+  const chosenAndChecked = ({ input }: Unread): boolean =>
+    input.proofPage === null &&
+    CHOSEN.includes(input.evidence) &&
+    input.everChecked === true &&
+    input.status !== 'unreachable' &&
+    input.status !== 'dead';
+
+  /** The rule, written out apart from the code under test: a challenge, a tier that stands, a proof read on the listed site or a chosen site checked there, within the limit, and a row listed or asked back. */
+  const mayStand = (c: Unread): boolean => {
+    const { input } = c;
     const days = input.verifiedDaysAgo;
     const proofStands =
       input.outcome.reason === 'http_error' &&
       input.outcome.challenged === true &&
       input.outcome.status !== undefined &&
       CHALLENGE_STATUSES.includes(input.outcome.status) &&
-      input.proofPage === OWN_PROOF &&
+      (input.proofPage === OWN_PROOF || chosenAndChecked(c)) &&
       STANDING.includes(input.evidence) &&
       typeof days === 'number' &&
       days >= 0 &&
@@ -1113,8 +1128,14 @@ describe('state machine invariants — a site that answers with a challenge', ()
   test('the enumeration is actually exercising the space', () => {
     expect(UNREAD.length).toBeGreaterThan(5000);
     expect(UNREAD.filter(mayStand).length).toBeGreaterThan(100);
+    // Rows that stand with no proof page are among them.
+    expect(
+      UNREAD.filter((c) => c.input.proofPage === null && mayStand(c)).length,
+    ).toBeGreaterThan(50);
     // Every tier is placed: one that stands, or one a challenge never keeps.
     expect(STANDING.every((tier) => EVIDENCES.includes(tier))).toBe(true);
+    expect(CHOSEN.every((tier) => STANDING.includes(tier))).toBe(true);
+    expect([...CHOSEN_EVIDENCE].sort()).toEqual([...CHOSEN].sort());
   });
 
   /** I26. The only unread pass that may stamp a row as listed: a challenge, on a proof that stands, of a row listed or asked back. */
@@ -1152,6 +1173,7 @@ describe('state machine invariants — a site that answers with a challenge', ()
             url: c.input.storedUrl,
             evidence: c.input.evidence,
             evidenceUrl: c.input.proofPage ?? null,
+            everChecked: c.input.everChecked,
             verifiedDaysAgo: c.input.verifiedDaysAgo,
           },
           c.input.outcome,

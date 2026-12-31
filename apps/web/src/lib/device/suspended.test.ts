@@ -2,14 +2,19 @@ import { describe, expect, spyOn, test } from 'bun:test';
 
 import {
   createSuspendedReader,
+  SESSION_PAUSE_KEYS_ITEM,
   SESSION_SUSPENDED_KEYS_ITEM,
   SUSPENDED_KEYS_ITEM,
   suspendedKeysOf,
 } from './suspended';
 
-describe('the two lists', () => {
+describe('the lists', () => {
   test("sessions read a list of their own, never the extras' list", () => {
     expect(SESSION_SUSPENDED_KEYS_ITEM).not.toBe(SUSPENDED_KEYS_ITEM);
+  });
+
+  test('pauses read a list of their own, by the name it is stored under', () => {
+    expect(SESSION_PAUSE_KEYS_ITEM).toBe('sessionPauseKeys');
   });
 });
 

@@ -4,7 +4,7 @@ import {
   enforcing,
 } from '../device/browser-check.server';
 import { DEVICE_KEY_RE } from '../device/key';
-import { sessionSuspendedKeys } from '../device/suspended';
+import { sessionPauseKeys, sessionSuspendedKeys } from '../device/suspended';
 import { addressScope, clientAddress } from './address';
 import {
   LEGACY_SESSION_HINT_COOKIE,
@@ -64,6 +64,8 @@ export type IssueDeps = {
   suspendedKeys?: () => Promise<ReadonlySet<string>>;
   /** Pauses in issuing (`pause.server.ts`). Absent or null, there are none. */
   pauses?: SessionPauses | null;
+  /** The pauses' list (`device/suspended.ts`). */
+  pauseKeys?: () => Promise<ReadonlySet<string>>;
 };
 
 /** The device key an ask's body names (`{ key }`), or null for a body that names none. */
@@ -154,19 +156,22 @@ export async function sessionResponse(
   );
   if (named.length > 0) {
     const suspended = await (deps.suspendedKeys ?? sessionSuspendedKeys)();
-    if (named.some((key) => suspended.has(key))) {
+    const listed = named.filter((key) => suspended.has(key));
+    if (listed.length > 0) {
       const refuse = mode === 'enforce';
       console.info(
         `[session] suspended device${refuse ? ': refused' : ' (not enforced)'}`,
       );
       if (refuse) {
-        // Only a person's ask, from the site's own pages, begins one.
-        if (
-          deps.pauses &&
-          headers.get('sec-fetch-site') === 'same-origin' &&
-          (await verdict()) === 'person'
-        )
-          await deps.pauses.begin(scope, secret);
+        if (deps.pauses && headers.get('sec-fetch-site') === 'same-origin') {
+          // Only a person's ask, from the site's own pages and by the pauses' list, begins one.
+          const pauseKeys = await (deps.pauseKeys ?? sessionPauseKeys)();
+          if (
+            listed.some((key) => pauseKeys.has(key)) &&
+            (await verdict()) === 'person'
+          )
+            await deps.pauses.begin(scope, secret);
+        }
         return refusal();
       }
     }

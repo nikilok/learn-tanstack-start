@@ -12,6 +12,9 @@ export const SUSPENDED_KEYS_ITEM = 'suspendedDeviceKeys';
  */
 export const SESSION_SUSPENDED_KEYS_ITEM = 'sessionSuspendedDeviceKeys';
 
+/** The Global Config item the pauses read (`session/pause.server.ts`): a list of keys. */
+export const SESSION_PAUSE_KEYS_ITEM = 'sessionPauseKeys';
+
 /** Reads a list; undefined when no Global Config is connected (local runs, tests). */
 export type ReadSuspended = () => Promise<unknown>;
 
@@ -30,6 +33,11 @@ export const readSuspended: ReadSuspended = storedList(SUSPENDED_KEYS_ITEM);
 /** The sessions' list. */
 export const readSessionSuspended: ReadSuspended = storedList(
   SESSION_SUSPENDED_KEYS_ITEM,
+);
+
+/** The pauses' list. */
+export const readSessionPause: ReadSuspended = storedList(
+  SESSION_PAUSE_KEYS_ITEM,
 );
 
 /** The keys a stored value lists: none unless it is a list, and only its well-formed keys. */
@@ -110,3 +118,6 @@ export function createSuspendedReader(
 
 /** The sessions' list, as the edge and the session endpoint read it. */
 export const sessionSuspendedKeys = createSuspendedReader(readSessionSuspended);
+
+/** The pauses' list, as the session endpoint reads it. */
+export const sessionPauseKeys = createSuspendedReader(readSessionPause);

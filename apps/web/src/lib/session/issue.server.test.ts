@@ -72,6 +72,7 @@ async function ask(h: Headers, deps: IssueDeps, named: string | null = device) {
     enforce: true,
     owner: async () => false,
     suspendedKeys: async () => new Set(),
+    pauseKeys: async () => new Set([device]),
     ...deps,
   });
   const body = (await response.json()) as { session: string };
@@ -412,6 +413,35 @@ describe('sessionResponse', () => {
       expect(body.session).toBe('refused');
     }
     expect(scopes.size).toBe(0);
+  });
+
+  test('a pause begins only by its list', async () => {
+    const { scopes, pauses } = pausing();
+    const check = checked('person');
+    const deps: IssueDeps = {
+      mode: 'enforce',
+      verdict: check.verdict,
+      suspendedKeys: async () => new Set([device, otherDevice]),
+      pauses,
+    };
+    expect((await ask(headers(), deps, otherDevice)).body.session).toBe(
+      'refused',
+    );
+    const none = { ...deps, pauseKeys: async () => new Set<string>() };
+    expect((await ask(headers(), none)).body.session).toBe('refused');
+    expect(scopes.size).toBe(0);
+    expect(check.asked.count).toBe(0);
+
+    const held = await issueSession({
+      scope: visitor,
+      standing: 'person',
+      secret,
+      device,
+      now,
+    });
+    const holding = await ask(headers(held.value), deps, otherDevice);
+    expect(holding.body.session).toBe('refused');
+    expect([...scopes]).toEqual([visitor]);
   });
 
   test('with no pauses, a refused device is not checked', async () => {

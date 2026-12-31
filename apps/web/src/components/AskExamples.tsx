@@ -66,7 +66,7 @@ function Letters({ text }: { text: string }) {
  * Each example types in letter by letter once the one before it has been
  * erased, right to left and quickly, the row re-centring as it goes. The
  * rotation pauses under the pointer and on focus, so what is read is what is
- * asked, and never runs under reduced motion.
+ * asked, and while the page is hidden, and never runs under reduced motion.
  */
 export default function AskExamples({
   onAsk,
@@ -79,9 +79,18 @@ export default function AskExamples({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [still, setStill] = useState(false);
+  const [hidden, setHidden] = useState(false);
   // The rotation rests while the pointer is over the row or it holds focus: either way what is read is what would be asked.
-  const paused = hovered || focused;
+  // It rests while the page is hidden too, where the browser draws no frames and can keep every erased letter, with its animation, until the page is shown.
+  const paused = hovered || focused || hidden;
   const cellRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const sync = () => setHidden(document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
 
   useEffect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)');

@@ -139,7 +139,7 @@ describe('sessionPauses', () => {
     expect(JSON.stringify(ran)).not.toContain(SCOPE);
   });
 
-  test('a store that fails, or takes too long, pauses nobody, and each failure is said once without the scope', async () => {
+  test('a read that fails, or takes too long, finds no pause, and each failure is said once without the scope', async () => {
     const down: Run = async () => {
       throw new Error('relation "session_pauses" does not exist');
     };
@@ -154,7 +154,7 @@ describe('sessionPauses', () => {
       expect(await pauses?.paused(SCOPE, SECRET)).toBe(false);
       const said = failed.mock.calls.map((call: unknown[]) => call.join(' '));
       expect(said).toHaveLength(2);
-      expect(said[0]).toContain('[session] pause could not be written:');
+      expect(said[0]).toContain('[session] pause may not have been written:');
       expect(said[1]).toContain('[session] pause could not be read:');
       for (const line of said) {
         expect(line).toContain(reason);

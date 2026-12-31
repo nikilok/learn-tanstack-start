@@ -71,7 +71,8 @@ export type SessionPauses = {
 
 /**
  * The pauses kept in the store `run` reaches, or null when no length is set, when nothing is read
- * or written. A store that is down, slower than `timeoutMs` or without its table pauses nobody.
+ * or written. A read that fails, or takes longer than `timeoutMs`, finds no pause. A write that
+ * takes longer is not waited for, and may still begin one.
  */
 export function sessionPauses(
   run: Run,
@@ -87,7 +88,7 @@ export function sessionPauses(
         await readWithin(() => run(beginStatement(code, hours)), timeoutMs);
       } catch (error) {
         console.error(
-          '[session] pause could not be written:',
+          '[session] pause may not have been written:',
           statementFailure(error),
         );
       }

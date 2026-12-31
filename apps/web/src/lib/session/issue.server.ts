@@ -96,6 +96,7 @@ export async function sessionResponse(
   const mode = 'mode' in deps ? deps.mode : documentMode();
   const secret = 'secret' in deps ? deps.secret : sessionSecret();
   const now = deps.now ?? Date.now();
+  const verdict = deps.verdict ?? (() => browserVerdict('session'));
   const address = clientAddress(headers);
   const scope = address === null ? null : addressScope(address);
   if (!mode || !secret || address === null || scope === null)
@@ -159,7 +160,13 @@ export async function sessionResponse(
         `[session] suspended device${refuse ? ': refused' : ' (not enforced)'}`,
       );
       if (refuse) {
-        await deps.pauses?.begin(scope, secret);
+        // Only a person's ask, from the site's own pages, begins one.
+        if (
+          deps.pauses &&
+          headers.get('sec-fetch-site') === 'same-origin' &&
+          (await verdict()) === 'person'
+        )
+          await deps.pauses.begin(scope, secret);
         return refusal();
       }
     }
@@ -184,7 +191,7 @@ export async function sessionResponse(
     return refusal();
   }
 
-  const said = await (deps.verdict ?? (() => browserVerdict('session')))();
+  const said = await verdict();
   const automated = said === 'automated' || said === 'verified crawler';
   const refuse =
     automated && mode === 'enforce' && (deps.enforce ?? enforcing());

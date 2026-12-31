@@ -57,7 +57,7 @@ function pausing(...on: string[]) {
 
 /** A request's headers from `ip`, holding the session `cookie` if one is given. */
 function headers(cookie?: string, ip: string | null = visitor): Headers {
-  const h = new Headers();
+  const h = new Headers({ 'sec-fetch-site': 'same-origin' });
   if (ip) h.set('x-real-ip', ip);
   if (cookie) h.set('cookie', `ss-session=${cookie}`);
   return h;
@@ -375,6 +375,55 @@ describe('sessionResponse', () => {
     }
     expect(check.asked.count).toBe(spent);
     expect((await asked('81.2.69.161', otherDevice)).body.session).toBe('ok');
+  });
+
+  test("only an ask of the site's own pages begins a pause", async () => {
+    const { scopes, pauses } = pausing();
+    const check = checked('person');
+    for (const site of ['cross-site', 'same-site', 'none', null]) {
+      const asking = headers();
+      if (site === null) asking.delete('sec-fetch-site');
+      else asking.set('sec-fetch-site', site);
+      const { body } = await ask(asking, {
+        mode: 'enforce',
+        verdict: check.verdict,
+        suspendedKeys: async () => new Set([device]),
+        pauses,
+      });
+      expect(body.session).toBe('refused');
+    }
+    expect(scopes.size).toBe(0);
+    expect(check.asked.count).toBe(0);
+  });
+
+  test('only a person begins a pause', async () => {
+    const { scopes, pauses } = pausing();
+    for (const said of [
+      'automated',
+      'verified crawler',
+      'unchecked',
+    ] as const) {
+      const { body } = await ask(headers(), {
+        mode: 'enforce',
+        verdict: checked(said).verdict,
+        suspendedKeys: async () => new Set([device]),
+        pauses,
+      });
+      expect(body.session).toBe('refused');
+    }
+    expect(scopes.size).toBe(0);
+  });
+
+  test('with no pauses, a refused device is not checked', async () => {
+    const check = checked('person');
+    const { body } = await ask(headers(), {
+      mode: 'enforce',
+      verdict: check.verdict,
+      suspendedKeys: async () => new Set([device]),
+      pauses: null,
+    });
+    expect(body.session).toBe('refused');
+    expect(check.asked.count).toBe(0);
   });
 
   test('a pause is not begun again while it holds', async () => {

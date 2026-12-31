@@ -1,6 +1,6 @@
 // Pauses in issuing sessions, kept in `session_pauses` (@ss/db); the statements here are its only
 // readers and writers. How long one lasts is applied as it is read, so a changed length applies to
-// those already begun.
+// those still running.
 
 import { createHmac } from 'node:crypto';
 
@@ -37,18 +37,21 @@ export function pauseCode(
   return `${from}:${hash}`;
 }
 
-/** Begins a pause, or begins it again, and deletes the others of its deployment that are over. */
-export function beginStatement(code: string, hours: number): SQL {
+/** Begins a pause, or begins it again. */
+export function beginStatement(code: string): SQL {
   return sql`
-    WITH ended AS (
-      DELETE FROM session_pauses
-      WHERE code <> ${code}
-        AND split_part(code, ':', 1) = split_part(${code}, ':', 1)
-        AND begun_at <= now() - make_interval(hours => ${hours}::int)
-    )
     INSERT INTO session_pauses (code, begun_at)
     VALUES (${code}, now())
     ON CONFLICT (code) DO UPDATE SET begun_at = now()
+  `;
+}
+
+/** Deletes the pauses of one deployment that are over. */
+export function pruneStatement(from: string, hours: number): SQL {
+  return sql`
+    DELETE FROM session_pauses
+    WHERE split_part(code, ':', 1) = ${from}
+      AND begun_at <= now() - make_interval(hours => ${hours}::int)
   `;
 }
 
@@ -63,7 +66,7 @@ export function pausedStatement(code: string, hours: number): SQL {
 
 /** The pauses as the session endpoint begins and reads them. */
 export type SessionPauses = {
-  /** Begins a pause, or begins it again. Never throws. */
+  /** Begins a pause, or begins it again, then deletes those that are over. Never throws. */
   begin: (scope: string, secret: string) => Promise<void>;
   /** Whether a pause holds: false when that cannot be read. Never throws. */
   paused: (scope: string, secret: string) => Promise<boolean>;
@@ -81,33 +84,34 @@ export function sessionPauses(
 ): SessionPauses | null {
   const hours = pauseHours(env.SESSION_PAUSE_HOURS);
   if (hours === null) return null;
+  /** What the store answers; null, said with `failure`, when it fails or takes too long. */
+  const ask = async (statement: SQL, failure: string) => {
+    try {
+      return await readWithin(() => run(statement), timeoutMs);
+    } catch (error) {
+      console.error(`[session] ${failure}:`, statementFailure(error));
+      return null;
+    }
+  };
   return {
     begin: async (scope, secret) => {
-      const code = pauseCode(scope, secret, env);
-      try {
-        await readWithin(() => run(beginStatement(code, hours)), timeoutMs);
-      } catch (error) {
-        console.error(
-          '[session] pause may not have been written:',
-          statementFailure(error),
+      const begun = await ask(
+        beginStatement(pauseCode(scope, secret, env)),
+        'pause may not have been written',
+      );
+      // Apart from the beginning, so that it can neither hold one up nor undo one.
+      if (begun)
+        await ask(
+          pruneStatement(deployment(env), hours),
+          'pauses that are over may not have been deleted',
         );
-      }
     },
     paused: async (scope, secret) => {
-      const code = pauseCode(scope, secret, env);
-      try {
-        const { rows } = await readWithin(
-          () => run(pausedStatement(code, hours)),
-          timeoutMs,
-        );
-        return rows.length > 0;
-      } catch (error) {
-        console.error(
-          '[session] pause could not be read:',
-          statementFailure(error),
-        );
-        return false;
-      }
+      const found = await ask(
+        pausedStatement(pauseCode(scope, secret, env), hours),
+        'pause could not be read',
+      );
+      return found !== null && found.rows.length > 0;
     },
   };
 }

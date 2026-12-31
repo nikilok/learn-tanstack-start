@@ -10,6 +10,7 @@ import {
   pauseCode,
   pausedStatement,
   pauseHours,
+  pruneStatement,
   sessionPauses,
 } from './pause.server';
 
@@ -99,12 +100,21 @@ describe('the statements', () => {
     expect(params).toEqual([CODE, 7]);
   });
 
-  test('beginning one again moves it to now, and deletes only the others of its deployment that are over', () => {
-    const { text, params } = sent(beginStatement(CODE, 7));
+  test('beginning one again moves it to now', () => {
+    const { text, params } = sent(beginStatement(CODE));
     expect(text).toBe(
-      "WITH ended AS ( DELETE FROM session_pauses WHERE code <> $1 AND split_part(code, ':', 1) = split_part($2, ':', 1) AND begun_at <= now() - make_interval(hours => $3::int) ) INSERT INTO session_pauses (code, begun_at) VALUES ($4, now()) ON CONFLICT (code) DO UPDATE SET begun_at = now()",
+      'INSERT INTO session_pauses (code, begun_at) VALUES ($1, now()) ON CONFLICT (code) DO UPDATE SET begun_at = now()',
     );
-    expect(params).toEqual([CODE, CODE, 7, CODE]);
+    expect(params).toEqual([CODE]);
+  });
+
+  test('only the pauses of one deployment that are over are deleted', () => {
+    const { text, params } = sent(pruneStatement('production', 7));
+    expect(text).toBe(
+      "DELETE FROM session_pauses WHERE split_part(code, ':', 1) = $1 AND begun_at <= now() - make_interval(hours => $2::int)",
+    );
+    expect(params).toEqual(['production', 7]);
+    expect(CODE.split(':')[0]).toBe('production');
   });
 });
 
@@ -127,16 +137,35 @@ describe('sessionPauses', () => {
     ).toBe(false);
   });
 
-  test('both send the code and the length as set, never the scope itself', async () => {
+  test('each sends the code, or the deployment, and the length as set, never the scope itself', async () => {
     const { run, ran } = store();
     const pauses = sessionPauses(run, PRODUCTION);
     await pauses?.begin(SCOPE, SECRET);
     await pauses?.paused(SCOPE, SECRET);
     expect(ran).toEqual([
-      sent(beginStatement(CODE, 7)),
+      sent(beginStatement(CODE)),
+      sent(pruneStatement('production', 7)),
       sent(pausedStatement(CODE, 7)),
     ]);
     expect(JSON.stringify(ran)).not.toContain(SCOPE);
+  });
+
+  test('a pause stands when those that are over cannot be deleted, which is said as that', async () => {
+    const ran: string[] = [];
+    const run: Run = async (statement) => {
+      const { text } = sent(statement);
+      ran.push(text.split(' ')[0] ?? '');
+      if (text.startsWith('DELETE')) throw new Error('canceled');
+      return { rows: [] };
+    };
+    await sessionPauses(run, PRODUCTION)?.begin(SCOPE, SECRET);
+    expect(ran).toEqual(['INSERT', 'DELETE']);
+    expect(failed.mock.calls).toEqual([
+      [
+        '[session] pauses that are over may not have been deleted:',
+        'Error: canceled',
+      ],
+    ]);
   });
 
   test('a read that fails, or takes too long, finds no pause, and each failure is said once without the scope', async () => {

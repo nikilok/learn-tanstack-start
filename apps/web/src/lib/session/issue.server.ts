@@ -13,6 +13,7 @@ import {
 } from './calls';
 import { type DocumentMode, documentMode } from './decide';
 import { ownerRequest } from './owner';
+import type { SessionPauses } from './pause.server';
 import { crawlerRanges, inRanges, type Ranges } from './ranges';
 import {
   cookieValue,
@@ -61,6 +62,8 @@ export type IssueDeps = {
   owner?: () => Promise<boolean>;
   /** The device keys refused a session (`device/suspended.ts`), read once an ask. */
   suspendedKeys?: () => Promise<ReadonlySet<string>>;
+  /** Pauses in issuing (`pause.server.ts`). Absent or null, there are none. */
+  pauses?: SessionPauses | null;
 };
 
 /** The device key an ask's body names (`{ key }`), or null for a body that names none. */
@@ -81,6 +84,7 @@ export function deviceOf(body: unknown): string | null {
  * held is then left to run out, not taken away. A device on the sessions' list (`device/
  * suspended.ts`), asking with its key or holding a session issued to it, is refused under `enforce`
  * and its session taken away, as the edge refuses it anyway; under `observe` it is only logged.
+ * Issuing can be paused (`pause.server.ts`).
  * Under `observe` a failed check is issued an `unverified` session, which the edge treats as none.
  * The owner's browser is issued one without asking the check. Never throws.
  */
@@ -154,7 +158,10 @@ export async function sessionResponse(
       console.info(
         `[session] suspended device${refuse ? ': refused' : ' (not enforced)'}`,
       );
-      if (refuse) return refusal();
+      if (refuse) {
+        await deps.pauses?.begin(scope, secret);
+        return refusal();
+      }
     }
   }
 
@@ -170,6 +177,13 @@ export async function sessionResponse(
   )
     return answer('ok');
 
+  const holding = held.status === 'valid' && held.standing === 'person';
+  if (mode === 'enforce' && (await deps.pauses?.paused(scope, secret))) {
+    if (holding) return answer('ok');
+    console.info('[session] paused');
+    return refusal();
+  }
+
   const said = await (deps.verdict ?? (() => browserVerdict('session')))();
   const automated = said === 'automated' || said === 'verified crawler';
   const refuse =
@@ -177,11 +191,7 @@ export async function sessionResponse(
   console.info(
     `[session] verdict: ${said}${automated && !refuse ? ' (not enforced)' : ''}`,
   );
-  if (refuse) {
-    if (held.status === 'valid' && held.standing === 'person')
-      return answer('ok');
-    return refusal();
-  }
+  if (refuse) return holding ? answer('ok') : refusal();
 
   // A session naming no device is a short one, checked again once it runs out.
   if (bound === null) console.info('[session] no device: short session');

@@ -9,12 +9,15 @@
  */
 import { defineEventHandler, readBody } from 'h3';
 
+import { db } from '#/db.server';
 import { deviceOf, sessionResponse } from '#/lib/session/issue.server';
+import { sessionPauses } from '#/lib/session/pause.server';
 
 export default defineEventHandler(async (event) =>
   sessionResponse(
     event.req.headers,
     // A body that is absent or does not read names no device.
     deviceOf(await readBody(event).catch(() => null)),
+    { pauses: sessionPauses((statement) => db.execute(statement)) },
   ),
 );

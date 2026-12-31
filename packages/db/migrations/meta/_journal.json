@@ -428,6 +428,13 @@
       "when": 1797970413060,
       "tag": "0062_website_reviewed_url",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798722122516,
+      "tag": "0063_session_pauses",
+      "breakpoints": true
     }
   ]
 }

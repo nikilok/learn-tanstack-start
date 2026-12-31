@@ -38,6 +38,23 @@ function checked(verdict: BrowserVerdict | 'unchecked') {
   };
 }
 
+/** Pauses that begin and hold as the store's would, on the scopes in `on`. */
+function pausing(...on: string[]) {
+  const scopes = new Set(on);
+  const read: string[] = [];
+  return {
+    scopes,
+    read,
+    pauses: {
+      begin: async (scope: string) => void scopes.add(scope),
+      paused: async (scope: string) => {
+        read.push(scope);
+        return scopes.has(scope);
+      },
+    },
+  };
+}
+
 /** A request's headers from `ip`, holding the session `cookie` if one is given. */
 function headers(cookie?: string, ip: string | null = visitor): Headers {
   const h = new Headers();
@@ -331,6 +348,98 @@ describe('sessionResponse', () => {
     expect(String(logged.mock.calls[0]?.[0])).toBe(
       '[session] suspended device (not enforced)',
     );
+  });
+
+  test('enforced: a pause begins and holds', async () => {
+    const { scopes, pauses } = pausing();
+    const suspendedKeys = async () => new Set([device]);
+    const check = checked('person');
+    const asked = (ip: string, named: string | null) =>
+      ask(
+        headers(undefined, ip),
+        { mode: 'enforce', verdict: check.verdict, suspendedKeys, pauses },
+        named,
+      );
+
+    expect((await asked(visitor, otherDevice)).body.session).toBe('ok');
+    expect(scopes.size).toBe(0);
+    expect((await asked(visitor, device)).body.session).toBe('refused');
+    expect([...scopes]).toEqual([visitor]);
+
+    const spent = check.asked.count;
+    for (const named of [otherDevice, null]) {
+      const { body, cookies } = await asked(visitor, named);
+      expect(body.session).toBe('refused');
+      expect(cookies.every((c) => c.includes('Max-Age=0'))).toBe(true);
+      expect(String(logged.mock.calls.at(-1)?.[0])).toBe('[session] paused');
+    }
+    expect(check.asked.count).toBe(spent);
+    expect((await asked('81.2.69.161', otherDevice)).body.session).toBe('ok');
+  });
+
+  test('a pause is not begun again while it holds', async () => {
+    const { pauses } = pausing(visitor);
+    const begun = spyOn(pauses, 'begin');
+    await ask(headers(), { mode: 'enforce', pauses });
+    expect(begun).not.toHaveBeenCalled();
+  });
+
+  test('a held session during a pause', async () => {
+    const held = (age: number) =>
+      issueSession({
+        scope: visitor,
+        standing: 'person',
+        secret,
+        device,
+        now: now - age * 1000,
+      });
+    const { read, pauses } = pausing(visitor);
+    const check = checked('person');
+    const deps: IssueDeps = {
+      mode: 'enforce',
+      verdict: check.verdict,
+      pauses,
+    };
+    const fresh = await ask(headers((await held(60)).value), deps);
+    expect(fresh.body.session).toBe('ok');
+    expect(read).toHaveLength(0);
+
+    const ageing = await held(SESSION_TTL_SECONDS - SESSION_RENEW_SECONDS + 60);
+    const kept = await ask(headers(ageing.value), deps);
+    expect(kept.body.session).toBe('ok');
+    expect(kept.cookies).toHaveLength(0);
+    expect(read).toEqual([visitor]);
+    expect(check.asked.count).toBe(0);
+  });
+
+  test('the owner and a crawler address during a pause', async () => {
+    const { read, pauses } = pausing(visitor);
+    const owner = await ask(headers(), {
+      mode: 'enforce',
+      owner: async () => true,
+      pauses,
+    });
+    expect(owner.body.session).toBe('ok');
+    const crawler = await ask(headers(), {
+      mode: 'enforce',
+      ranges: async () => parseRanges([`${visitor}/32`]),
+      pauses,
+    });
+    expect(crawler.body.session).toBe('off');
+    expect(read).toHaveLength(0);
+  });
+
+  test('observed: no pause is begun or read', async () => {
+    const { scopes, read, pauses } = pausing();
+    const { body } = await ask(headers(), {
+      mode: 'observe',
+      verdict: checked('person').verdict,
+      suspendedKeys: async () => new Set([device]),
+      pauses,
+    });
+    expect(body.session).toBe('ok');
+    expect(scopes.size).toBe(0);
+    expect(read).toHaveLength(0);
   });
 
   test('one near its end, or from another address, is checked and issued again', async () => {

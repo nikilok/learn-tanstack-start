@@ -1,0 +1,109 @@
+// Pauses in issuing sessions, kept in `session_pauses` (@ss/db); the statements here are its only
+// readers and writers. How long one lasts is applied as it is read, so a changed length applies to
+// those already begun.
+
+import { createHmac } from 'node:crypto';
+
+import { type SQL, sql } from 'drizzle-orm';
+
+import { type Run, statementFailure } from '../ask/allowance.server';
+import { deployment } from '../ask/subjects.server';
+import { READ_TIMEOUT_MS, readWithin } from '../device/suspended';
+
+/** The environment a pause reads: its length, and the deployment it belongs to. */
+type Env = Record<string, string | undefined>;
+
+/** A pause's length as set (`SESSION_PAUSE_HOURS`): a whole number of hours from one up; null, for no pauses, when unset or anything else. */
+export function pauseHours(value: string | undefined): number | null {
+  return value !== undefined && /^[1-9]\d{0,3}$/.test(value)
+    ? Number(value)
+    : null;
+}
+
+/**
+ * The code a pause is kept under: a keyed hash that names its deployment, so what it is made from
+ * is never kept, and neither a preview nor a local run pauses production.
+ */
+export function pauseCode(
+  scope: string,
+  secret: string,
+  env: Env = process.env,
+): string {
+  return createHmac('sha256', secret)
+    .update(`session-pause|${deployment(env)}|${scope}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** Begins a pause, or begins it again, and deletes the others that are over. */
+export function beginStatement(code: string, hours: number): SQL {
+  return sql`
+    WITH ended AS (
+      DELETE FROM session_pauses
+      WHERE code <> ${code}
+        AND begun_at <= now() - make_interval(hours => ${hours}::int)
+    )
+    INSERT INTO session_pauses (code, begun_at)
+    VALUES (${code}, now())
+    ON CONFLICT (code) DO UPDATE SET begun_at = now()
+  `;
+}
+
+/** One row while a pause holds; none when there is none, or it is over. */
+export function pausedStatement(code: string, hours: number): SQL {
+  return sql`
+    SELECT 1 AS paused FROM session_pauses
+    WHERE code = ${code}
+      AND begun_at > now() - make_interval(hours => ${hours}::int)
+  `;
+}
+
+/** The pauses as the session endpoint begins and reads them. */
+export type SessionPauses = {
+  /** Begins a pause, or begins it again. Never throws. */
+  begin: (scope: string, secret: string) => Promise<void>;
+  /** Whether a pause holds: false when that cannot be read. Never throws. */
+  paused: (scope: string, secret: string) => Promise<boolean>;
+};
+
+/**
+ * The pauses kept in the store `run` reaches, or null when no length is set, when nothing is read
+ * or written. A store that is down, slower than `timeoutMs` or without its table pauses nobody.
+ */
+export function sessionPauses(
+  run: Run,
+  env: Env = process.env,
+  timeoutMs = READ_TIMEOUT_MS,
+): SessionPauses | null {
+  const hours = pauseHours(env.SESSION_PAUSE_HOURS);
+  if (hours === null) return null;
+  return {
+    begin: async (scope, secret) => {
+      const code = pauseCode(scope, secret, env);
+      try {
+        await readWithin(() => run(beginStatement(code, hours)), timeoutMs);
+      } catch (error) {
+        console.error(
+          '[session] pause could not be written:',
+          statementFailure(error),
+        );
+      }
+    },
+    paused: async (scope, secret) => {
+      const code = pauseCode(scope, secret, env);
+      try {
+        const { rows } = await readWithin(
+          () => run(pausedStatement(code, hours)),
+          timeoutMs,
+        );
+        return rows.length > 0;
+      } catch (error) {
+        console.error(
+          '[session] pause could not be read:',
+          statementFailure(error),
+        );
+        return false;
+      }
+    },
+  };
+}

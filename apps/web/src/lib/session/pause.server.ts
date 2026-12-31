@@ -21,26 +21,29 @@ export function pauseHours(value: string | undefined): number | null {
 }
 
 /**
- * The code a pause is kept under: a keyed hash that names its deployment, so what it is made from
- * is never kept, and neither a preview nor a local run pauses production.
+ * The code a pause is kept under: its deployment, then a keyed hash, so what it is made from is
+ * never kept, and neither a preview nor a local run begins or ends one of production's.
  */
 export function pauseCode(
   scope: string,
   secret: string,
   env: Env = process.env,
 ): string {
-  return createHmac('sha256', secret)
-    .update(`session-pause|${deployment(env)}|${scope}`)
+  const from = deployment(env);
+  const hash = createHmac('sha256', secret)
+    .update(`session-pause|${from}|${scope}`)
     .digest('hex')
     .slice(0, 32);
+  return `${from}:${hash}`;
 }
 
-/** Begins a pause, or begins it again, and deletes the others that are over. */
+/** Begins a pause, or begins it again, and deletes the others of its deployment that are over. */
 export function beginStatement(code: string, hours: number): SQL {
   return sql`
     WITH ended AS (
       DELETE FROM session_pauses
       WHERE code <> ${code}
+        AND split_part(code, ':', 1) = split_part(${code}, ':', 1)
         AND begun_at <= now() - make_interval(hours => ${hours}::int)
     )
     INSERT INTO session_pauses (code, begun_at)

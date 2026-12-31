@@ -67,7 +67,7 @@ describe('pauseHours', () => {
 
 describe('pauseCode', () => {
   test('a fixed code for one scope, deployment and secret, never the scope itself', () => {
-    expect(CODE).toMatch(/^[0-9a-f]{32}$/);
+    expect(CODE).toMatch(/^production:[0-9a-f]{32}$/);
     expect(pauseCode(SCOPE, SECRET, PRODUCTION)).toBe(CODE);
     expect(CODE).not.toContain(SCOPE);
   });
@@ -75,9 +75,12 @@ describe('pauseCode', () => {
   test('another scope, deployment or secret gives another code', () => {
     expect(pauseCode('203.0.113.8', SECRET, PRODUCTION)).not.toBe(CODE);
     expect(pauseCode(SCOPE, 'other', PRODUCTION)).not.toBe(CODE);
+    const hash = (code: string) => code.split(':')[1];
     const preview = pauseCode(SCOPE, SECRET, { VERCEL_ENV: 'preview' });
-    expect(preview).not.toBe(CODE);
-    expect(pauseCode(SCOPE, SECRET, {})).not.toBe(preview);
+    const local = pauseCode(SCOPE, SECRET, {});
+    expect(preview).toMatch(/^preview:/);
+    expect(local).toMatch(/^local:/);
+    expect(new Set([CODE, preview, local].map(hash)).size).toBe(3);
   });
 
   test('is not the code page views are counted under', () => {
@@ -96,12 +99,12 @@ describe('the statements', () => {
     expect(params).toEqual([CODE, 7]);
   });
 
-  test('beginning one again moves it to now, and deletes only the others that are over', () => {
+  test('beginning one again moves it to now, and deletes only the others of its deployment that are over', () => {
     const { text, params } = sent(beginStatement(CODE, 7));
     expect(text).toBe(
-      'WITH ended AS ( DELETE FROM session_pauses WHERE code <> $1 AND begun_at <= now() - make_interval(hours => $2::int) ) INSERT INTO session_pauses (code, begun_at) VALUES ($3, now()) ON CONFLICT (code) DO UPDATE SET begun_at = now()',
+      "WITH ended AS ( DELETE FROM session_pauses WHERE code <> $1 AND split_part(code, ':', 1) = split_part($2, ':', 1) AND begun_at <= now() - make_interval(hours => $3::int) ) INSERT INTO session_pauses (code, begun_at) VALUES ($4, now()) ON CONFLICT (code) DO UPDATE SET begun_at = now()",
     );
-    expect(params).toEqual([CODE, 7, CODE]);
+    expect(params).toEqual([CODE, CODE, 7, CODE]);
   });
 });
 

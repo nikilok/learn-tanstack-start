@@ -733,8 +733,8 @@ export const pageUsage = pgTable('page_usage', {
 
 /**
  * Pauses in issuing sessions (web's lib/session/pause.server.ts is the only
- * reader and writer). `code` is a keyed hash. A row that is over is deleted
- * when another begins.
+ * reader and writer). `code` is its deployment and a keyed hash. A row that is
+ * over is deleted when another of its deployment begins.
  */
 export const sessionPauses = pgTable('session_pauses', {
   code: text('code').primaryKey(),
